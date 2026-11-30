@@ -20,13 +20,16 @@ Everything is in the manual at [atomic-modular.com](https://atomic-modular.com).
 
 ## Install the beta
 
-1. Open [Releases](https://github.com/jakub-ciupinski/Atomic/releases) and download the `.vcvplugin` file for your computer from the newest release: its name ends in `mac-arm64`, `mac-x64`, `win-x64` or `lin-x64`, as the folder below does.
-2. Put it, as it is, in the plugins folder inside Rack's user folder (Rack 2.5 or later; Help > Open user folder in Rack takes you there):
+1. In Rack, choose Help > Open user folder. Inside it is a folder Rack made for your computer, named `plugins-` and the platform: `plugins-mac-arm64` (a Mac with Apple silicon, M1 or later), `plugins-mac-x64` (an Intel Mac, or Rack running under Rosetta), `plugins-win-x64` or `plugins-lin-x64`. That folder, not the user folder itself, is where Atomic goes.
+2. Open [Releases](https://github.com/jakub-ciupinski/Atomic/releases) and download the `.vcvplugin` file from the newest release whose name ends as that folder's does. It is under Assets; the two Source code archives beside it are the code, not something Rack can load.
+3. Put the file, as it is, into that folder: don't unzip it or rename it. Rack 2.5 or later is needed. The folders are:
    - Mac with Apple silicon: `~/Library/Application Support/Rack2/plugins-mac-arm64/`
    - Intel Mac: `~/Library/Application Support/Rack2/plugins-mac-x64/`
    - Windows: `C:\Users\<you>\AppData\Local\Rack2\plugins-win-x64\`
    - Linux: `~/.local/share/Rack2/plugins-lin-x64/`
-3. Restart Rack. The modules appear in the module browser under Atomic.
+4. Quit Rack completely and start it again. Rack unpacks the file into a folder named `Atomic` beside it, and the modules appear in the module browser under Atomic (type Atomic in its search, or pick it under Brands).
+
+If they don't appear, check that the file is in the `plugins-` folder rather than the user folder (Rack ignores a plugin left there), that it is the `.vcvplugin` and not a Source code archive, and that its name ends as the folder's does. Then look in `log.txt` in the user folder for a line naming Atomic: it says why Rack did not load it.
 
 ## Bugs and ideas
 
