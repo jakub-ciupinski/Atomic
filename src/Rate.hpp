@@ -80,6 +80,13 @@ inline int wholeStepOf(int h) {
 	const int whole = rateMagnitude(h) / RATE_ONE;
 	return h >= RATE_ONE ? whole : 2 - whole;
 }
+/** The fraction past the whole rate written, in millionths, signed by its
+side: x3.11 110000, /3.11 minus 110000, so a pie fills clockwise above x1
+and counter-clockwise below it (`paintPie`). */
+inline int rateFraction(int h) {
+	const int f = rateMagnitude(h) % RATE_ONE;
+	return h >= RATE_ONE ? f : -f;
+}
 /** Whether a rate has a fraction, and so is free whatever its mode says
 (`RateMode`). */
 inline bool rateHasFraction(int h) { return rateMagnitude(h) % RATE_ONE != 0; }

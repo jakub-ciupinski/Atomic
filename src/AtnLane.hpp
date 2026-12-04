@@ -63,9 +63,13 @@ struct AtnLane : LevelParam {
 		const int edge = (int)CV_VOLTS;
 		if (!notesSpan())
 			return edge;
-		float lo, hi;
-		spanOf(gainVolts(), lo, hi);
-		const float off = offVolts();
+		float off, lo, hi;
+		if (uni())
+			windowShown(off, lo, hi);
+		else {
+			spanOf(gainVolts(), lo, hi);
+			off = offVolts();
+		}
 		const int reach = std::max(std::abs(wholeOf((off + lo) * 12.f)), std::abs(wholeOf((off + hi) * 12.f)));
 		return clamp((reach + 11) / 12, edge / 2, edge);
 	}
@@ -92,6 +96,12 @@ struct AtnLane : LevelParam {
 	float offVolts() { return zeroAt() * CV_VOLTS; }
 	float gainVolts() {
 		Atn* r = getAtn();
+		if (r && relaxed(r->uniNow)) {
+			// UNI's top in force: the gain's height, its jack opening it from the offset.
+			float g, centre;
+			Atn::uniOf(r->uniTopSet(), r->gainShare(0), offVolts(), g, centre);
+			return clamp(centre + g, -CV_VOLTS, CV_VOLTS);
+		}
 		return r ? clamp(r->gainInForce(), -CV_VOLTS, CV_VOLTS) : CV_VOLTS;
 	}
 	/** The two faders where the hand left them, in volts: what the handles
@@ -106,6 +116,22 @@ struct AtnLane : LevelParam {
 		return r ? clamp(r->gainSet(), -CV_VOLTS, CV_VOLTS) : CV_VOLTS;
 	}
 
+	/** The window the glass draws, in volts: its middle `centre`, and how
+	far it reaches under and over it. In BI the offset in force and the gain
+	in force either side; in UNI from the offset in force to the gain's
+	height in force, its jack opening it from the offset (`Atn::uniOf`). */
+	void windowShown(float& centre, float& lo, float& hi) {
+		Atn* r = getAtn();
+		if (r && relaxed(r->uniNow)) {
+			float g;
+			Atn::uniOf(r->uniTopSet(), r->gainShare(0), offVolts(), g, centre);
+			lo = -std::fabs(g);
+			hi = std::fabs(g);
+			return;
+		}
+		centre = offVolts();
+		spanOf(gainVolts(), lo, hi);
+	}
 	/** Whether the gain is a span of notes: a scale in reach, either side.
 	See `atnSpan`. */
 	bool notesSpan() {
@@ -127,11 +153,17 @@ struct AtnLane : LevelParam {
 	its top, or its foot below the line; so a step that grows the span
 	underneath leaves the handle where it is and only its reading moves. */
 	float gainY(float g) {
-		if (!notesSpan())
+		if (!notesSpan() || uni())
 			return yOf(g);
 		float lo, hi;
 		noteSpan(g, spanScale(), lo, hi);
 		return yOf(g < 0.f ? lo : hi);
+	}
+	/** Whether the Atn plays UNI, where the gain is a height, in volts or
+	a volt the octave over a keyboard, as the offset is. */
+	bool uni() {
+		Atn* r = getAtn();
+		return r && relaxed(r->uniNow);
 	}
 	/** The scale a span is laid on (`Atn::spanScale`). */
 	Scale spanScale() {
@@ -179,7 +211,7 @@ struct AtnLane : LevelParam {
 	// may boost: carried past the end it began at, it is not stopped there.
 	// Begun inside, it is capped at the ends as ever.
 	int boostStroke = -1;
-	float boostFrom = 0.f, boostY = 0.f;
+	float boostFrom = 0.f;
 	void onButton(const ButtonEvent& e) override {
 		if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
 			strokeNo()++;
@@ -187,7 +219,6 @@ struct AtnLane : LevelParam {
 			if (!offsetLane && pq && !notesSpan() && std::fabs(pq->getValue()) >= CV_VOLTS) {
 				boostStroke = strokeNo();
 				boostFrom = pq->getValue();
-				boostY = e.pos.y;
 			}
 		}
 		LevelParam::onButton(e);
@@ -217,12 +248,15 @@ struct AtnLane : LevelParam {
 		takeHold(y, now, h);
 		if (!heldRelative || inNotes())
 			return travelAt(y);
-		const float pace = paceOf(h);
-		const float raw = heldValue + (heldY - y) / half() * pace;
-		const float t = clamp(raw, -1.f, 1.f);
-		// Past an end the stroke takes hold again where it stands, so no
-		// travel is kept past the limit and turning back moves the handle at
-		// once.
+		return heldTravel(y, h, 1.f);
+	}
+	/** The travel by how far the pointer has moved since the hold was
+	taken, at the hand's pace, held to `limit` either side of nought. Past
+	the limit the stroke takes hold again where it stands, so no travel is
+	kept past it and turning back moves the handle at once. */
+	float heldTravel(float y, int h, float limit) {
+		const float raw = heldValue + (heldY - y) / half() * paceOf(h);
+		const float t = clamp(raw, -limit, limit);
 		if (raw != t) {
 			heldValue = t;
 			heldY = y;
@@ -349,13 +383,27 @@ struct AtnLane : LevelParam {
 			}
 			pq->setValue(clamp(a, -1.f, 1.f));
 		}
+		else if (notesSpan() && uni()) {
+			// UNI over a keyboard: x is the top note, a height on the glass's
+			// own scale as the offset's handle is, a count of semitones from
+			// C4 taken once from the travel, a plain stroke landing on a note
+			// of the pattern, shift on a C.
+			const float k = scaleVolts();
+			const float volts = strokeTravel(y, pq->getValue() / k, h) * k;
+			const Scale scale = spanScale();
+			int semis = h == HAND_COARSE ? 12 * wholeOf(volts) : wholeOf(volts * 12.f);
+			if (h != HAND_COARSE && scale.any() && !scale.spread)
+				semis = snapToScale(semis, scale);
+			pq->setValue(clamp((float)semis / 12.f, -CV_VOLTS, CV_VOLTS));
+		}
 		else if (notesSpan())
 			pq->setValue(spanFromY(y, pq->getValue(), h));
 		else if (boostStroke == strokeNo() && std::fabs(boostFrom) > CV_VOLTS) {
 			// Begun already boosted: by how far the pointer moves, since the
-			// fader has no height for it.
-			const float pace = paceOf(h);
-			float volts = boostFrom + (boostY - y) / half() * CV_VOLTS * pace;
+			// fader has no height for it, folded at the boost's end and
+			// taken again where the hand changes, as every stroke of the lane.
+			takeHold(y, pq->getValue() / CV_VOLTS, h);
+			float volts = heldTravel(y, h, GAIN_BOOST) * CV_VOLTS;
 			if (h == HAND_COARSE)
 				volts = (float)wholeOf(volts);
 			pq->setValue(clamp(volts, -GAIN_MAX, GAIN_MAX));
@@ -412,6 +460,14 @@ struct AtnLane : LevelParam {
 			return v == 0 ? "0" : string::f("%+d", v);
 		}
 		const float v = value;
+		if (r && relaxed(r->uniNow)) {
+			// A height, as the offset's: volts, or over a keyboard semitones
+			// from C4.
+			if (!notesSpan())
+				return decimals(v, 1, 3, true);
+			const int semis = wholeOf(clamp(v, -CV_VOLTS, CV_VOLTS) * 12.f);
+			return semis == 0 ? "0" : string::f("%+d", semis);
+		}
 		if (notesSpan())
 			return string::f("%d", wholeOf(clamp(v, -CV_VOLTS, CV_VOLTS) * 12.f)); // the span, in semitones, x1 at most as the rig takes it
 		return decimals(v / CV_VOLTS, 2, 3);

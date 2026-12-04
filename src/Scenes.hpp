@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "Engine.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <map>
@@ -52,6 +53,17 @@ tries, so a recall that finds it held waits for the next sample rather than
 for the UI. */
 
 namespace rig {
+
+/** A path in the one form the RIG compares: Windows writes backslashes, and
+the arrows and the name menu find a rig by its path as a string, so every
+path the RIG keeps is read through here, from the dialog and from a patch
+(one saved before the dialog's answer was turned). */
+inline std::string forwardSlashed(std::string path) {
+#if defined ARCH_WIN
+	std::replace(path.begin(), path.end(), '\\', '/');
+#endif
+	return path;
+}
 
 /** A scene: a module's values by its id, its params first and after them its
 scene settings (`Member::sceneSettings`, a Seq's BLEP, Oversampling and
@@ -149,8 +161,9 @@ inline json_t* sceneToJson(const Scene& s, const std::set<int64_t>* keep = nullp
 }
 
 /** A scene from JSON, its ids passed through `remap` when one is given (a
-rig file's ids are the ids its modules had when it was saved). */
-inline Scene sceneFromJson(json_t* sJ, const std::map<int64_t, int64_t>* remap = nullptr) {
+rig file's ids are the ids its modules had when it was saved), its values
+read from the `layout` they were saved in (`layouts::sceneFrom`). */
+inline Scene sceneFromJson(json_t* sJ, const std::map<int64_t, int64_t>* remap = nullptr, int layout = SAVE_LAYOUT) {
 	Scene s;
 	const char* key;
 	json_t* vJ;
@@ -166,9 +179,16 @@ inline Scene sceneFromJson(json_t* sJ, const std::map<int64_t, int64_t>* remap =
 		size_t i;
 		json_t* xJ;
 		json_array_foreach(vJ, i, xJ) vs.push_back(sceneNumberOf(xJ));
+		layouts::sceneFrom(layout, vs);
 		s[id] = vs;
 	}
 	return s;
+}
+/** The layout a RIG's state or a rig file was saved in, 0 where it says
+none (Layouts.hpp). */
+inline int layoutOf(json_t* rootJ) {
+	json_t* lJ = json_object_get(rootJ, "layout");
+	return json_is_integer(lJ) ? (int)json_integer_value(lJ) : 0;
 }
 
 inline json_t* scenesToJson(const std::vector<Scene>& scenes, const std::set<int64_t>* keep = nullptr) {
@@ -181,14 +201,15 @@ inline json_t* scenesToJson(const std::vector<Scene>& scenes, const std::set<int
 to 99 and hex past it to FF (`drawCount`). INSERT and PASTE stop there, and a file holding more
 is read to it. */
 const int MAX_SCENES = 255;
-inline std::vector<Scene> scenesFromJson(json_t* aJ, const std::map<int64_t, int64_t>* remap = nullptr) {
+inline std::vector<Scene> scenesFromJson(json_t* aJ, const std::map<int64_t, int64_t>* remap = nullptr,
+                                         int layout = SAVE_LAYOUT) {
 	std::vector<Scene> out;
 	size_t i;
 	json_t* sJ;
 	json_array_foreach(aJ, i, sJ) {
 		if ((int)out.size() >= MAX_SCENES)
 			break;
-		out.push_back(sceneFromJson(sJ, remap));
+		out.push_back(sceneFromJson(sJ, remap, layout));
 	}
 	return out;
 }
@@ -258,23 +279,49 @@ struct RigCore : Module, Bonder, Recaller {
 		LIGHTS_LEN
 	};
 
+	/** How a change to the bank moved the scenes' numbers: scene `at` set in
+	(`by` one) or taken out (`by` minus one), or none. */
+	struct Renumber {
+		int at, by;
+	};
 	// Shared, under `bank`'s lock: the scenes, and the UI's word on which one
-	// shows after a change to them.
+	// shows after a change to them, with the scene the UI saw showing as it
+	// first spoke (`wantSeen`), so a NEXT or PREV the engine took since is
+	// kept rather than undone (`changed`), and how the words since moved the
+	// scenes' numbers.
 	SpinLock lock;
 	std::vector<Scene> scenes;
 	int wantCurrent = 0;
-	bool wantReapply = false; // a whole new bank: the SCENE jack, if patched, applies itself again
+	int wantSeen = 0;
+	bool wantStands = false; // a hand's recall, an undo, a load: the UI's word stands, whatever the engine showed
+	std::vector<Renumber> wantMoves;
 	bool wantRestart = false; // a rig loaded: the molecule reset, once, as the bracket's RESET does; the engine clears it
 	std::atomic<uint32_t> generation{1}; // moved by the UI after every change to the above
+	// And the engine's half: the scene it last set out to recall or took from
+	// the UI, which is what the UI knows it showing once its word is taken
+	// (`shownForUi`), the molecule's params moving only through an ask made
+	// under this lock.
+	int engineAt = 0;
 
 	// The UI thread's own: the rig file this RIG holds, the rig's note, and
-	// the ids the rack has, for pruning (filled by the widget each frame;
-	// never, headless). The note is the rig's, saved in its file as its
+	// the ids the rack has, for pruning the patch's save (filled by the widget
+	// each frame; never, headless). The note is the rig's, saved in its file as its
 	// scenes are, and an edit of it is a change to the rig.
 	std::string file;
 	std::string note;
 	std::set<int64_t> live;
 	bool liveKnown = false;
+	/** The molecule as the UI last walked it, left to right: each module's id
+	and its kind, plugin and model as a rig file names them. Saved with the
+	scenes, so a copy of me, a duplicate or a paste whose modules all have new
+	ids, finds which of its own each id meant (`rekey`); filled by the widget
+	each frame, never headless. */
+	using Roster = std::vector<std::pair<int64_t, std::string>>;
+	Roster roster;
+	/** The roster my JSON held as I was built, for the widget's first frame
+	to rekey my scenes by. */
+	Roster heldRoster;
+	bool rekeyDue = false;
 	/** What the rig file holds, as SAVE asks it: the molecule's make-up, its modules' plugin and model slugs left to
 	right, and the scenes stored, by the ids the modules have here. Taken when a
 	rig is loaded or saved and kept with the RIG's state, so an undo, a redo and
@@ -282,6 +329,11 @@ struct RigCore : Module, Bonder, Recaller {
 	module's params, its steps and its cables are using the rig, not changing
 	it, and are not here; nor is the scene showing. The note is. */
 	bool cleanKnown = false;
+	/** The layout the scenes and the file's were saved in, while their
+	values still owe the steps of an older one (Layouts.hpp): kept from the
+	state handed to me until my widget, once every module they name stands,
+	takes them through (`sceneUpgrade`), today's after. The UI thread's. */
+	int scenesLayout = SAVE_LAYOUT;
 	std::vector<std::string> cleanModels;
 	std::vector<Scene> cleanScenes;
 	std::string cleanNote;
@@ -315,7 +367,6 @@ struct RigCore : Module, Bonder, Recaller {
 	// Published at the end of every sample for the screen.
 	std::atomic<int> currentNow{0}, countNow{0};
 	std::atomic<bool> patchedNow{false};
-	std::atomic<uint32_t> adoptedNow{0}; // the generation the engine has taken
 	std::atomic<float> posNow{0.f};
 	std::atomic<uint32_t> sceneRGB{0}; // the cable in my SCENE jack's colour, packed, the widget's to write
 
@@ -406,6 +457,7 @@ struct RigCore : Module, Bonder, Recaller {
 			return false;
 		askA = a;
 		askB = b;
+		engineAt = current;
 		askT = t;
 		if (restart)
 			askRestarts++;
@@ -480,14 +532,32 @@ struct RigCore : Module, Bonder, Recaller {
 		const uint32_t g = generation.load(std::memory_order_acquire);
 		if (g != seenGen && lock.tryLock()) {
 			count = (int)scenes.size();
+			// The UI's scene is taken where I still show the one it saw. Where
+			// a NEXT or PREV moved me since, I keep mine, renumbered as the
+			// bank was, unless the UI's word stands; either way the scene is
+			// recalled, so the screen and the molecule agree.
+			const bool moved = current != wantSeen;
+			if (moved && !wantStands) {
+				for (const Renumber& r : wantMoves)
+					if (r.by > 0 ? r.at <= current : r.at < current)
+						current += r.by;
+				wantCurrent = current;
+			}
+			pending = moved && count > 0;
 			current = std::min(std::max(wantCurrent, 0), lastOf(count));
-			if (wantReapply)
-				lastPos = NAN;
+			engineAt = current;
+			wantMoves.clear(); // keeps its room: nothing freed on this thread
+			// Every change to the bank reapplies the SCENE jack, if patched:
+			// it recalls only where its voltage moves, so a scene stored, set
+			// in or taken out under it would not be heard until it moved, and
+			// an action and its redo would disagree. It costs nothing where
+			// the scene under the jack is unchanged, a recall leaving every
+			// value already in place alone.
+			lastPos = NAN;
 			if (wantRestart) {
 				restartPending = true;
 				wantRestart = false;
 			}
-			pending = false;
 			seenGen = g;
 			lock.unlock();
 		}
@@ -568,23 +638,49 @@ struct RigCore : Module, Bonder, Recaller {
 		countNow.store(count, std::memory_order_relaxed);
 		patchedNow.store(patched, std::memory_order_relaxed);
 		posNow.store(pos, std::memory_order_relaxed);
-		adoptedNow.store(seenGen, std::memory_order_release);
 	}
 
 	// The UI's half, on the UI thread (on a headless test's own, there).
 
-	/** Moved after every change to the bank, which the engine takes on the
-	next sample it can. */
-	void changed(int show, bool reapply, bool restart = false) {
+	/** Moved after every change to the bank, under the lock, which the
+	engine takes on the next sample it can: `show` the scene the UI wants
+	showing, `seen` the one it saw showing when it read it, `moved` how the
+	change renumbered the scenes, and `stands` a word that is the hand's or
+	an undo's and stands whatever the engine showed. Only the first word
+	since the engine last took one says what was seen; the words after it
+	read the first. */
+	void changed(int show, int seen, Renumber moved = {0, 0}, bool stands = false, bool restart = false) {
+		if (seenGen == generation.load(std::memory_order_relaxed)) { // `seenGen` is written under this lock
+			wantSeen = seen;
+			wantStands = false;
+			wantMoves.clear();
+		}
 		wantCurrent = show;
-		wantReapply = reapply;
+		wantStands = wantStands || stands;
+		if (moved.by != 0)
+			wantMoves.push_back(moved);
 		wantRestart = wantRestart || restart; // until the engine has taken it
 		generation.fetch_add(1, std::memory_order_release);
 	}
+	/** The scene showing as the UI knows it, under the lock: its own word
+	until the engine has taken it, and the engine's after. */
+	int shownLocked() {
+		return seenGen == generation.load(std::memory_order_relaxed) ? engineAt : wantCurrent;
+	}
 	/** REPLACE: the molecule's settings written over scene `at`. False, and
-	nothing stored, where there is no scene `at` (INSERT makes the first). */
+	nothing stored, where there is no scene `at` (INSERT makes the first) or
+	the scene showing is no longer `at`, a NEXT or PREV having moved the
+	molecule to another since the hand's press read it. The molecule is read
+	under the lock, so no recall moves it while it is. */
 	bool storeScene(int at, const std::vector<Module*>& molecule) {
-		return storeGiven(at, captureScene(molecule));
+		lock.lock();
+		const bool there = at >= 0 && at < (int)scenes.size() && shownLocked() == at;
+		if (there) {
+			scenes[at] = captureScene(molecule);
+			changed(at, at);
+		}
+		lock.unlock();
+		return there;
 	}
 	/** And PASTE's with shift: `s` written over scene `at`, which stays
 	shown; the molecule is the UI's to recall (`handPick`). False, and
@@ -594,7 +690,7 @@ struct RigCore : Module, Bonder, Recaller {
 		const bool there = at >= 0 && at < (int)scenes.size();
 		if (there) {
 			scenes[at] = std::move(s);
-			changed(at, false);
+			changed(at, at);
 		}
 		lock.unlock();
 		return there;
@@ -602,24 +698,28 @@ struct RigCore : Module, Bonder, Recaller {
 	/** INSERT: a new scene after scene `after`, holding the molecule's settings,
 	and shown, the scenes after it renumbered on; with none, scene one. The
 	molecule is already the scene it now shows, so nothing is recalled and
-	nothing reset. Where it went. */
+	nothing reset. Where it went; minus one, and nothing set in, with the RIG
+	full or the scene showing no longer `after` (`storeScene`). */
 	int insertScene(int after, const std::vector<Module*>& molecule) {
-		return insertGiven(after, captureScene(molecule));
+		return insertGiven(after, Scene(), &molecule);
 	}
 	/** And PASTE's: `s` as a new scene after scene `after`, shown, the scenes
 	after it renumbered on; with none, scene one. The molecule is the UI's to
 	recall (`handPick`). Where it went; with the RIG full (`MAX_SCENES`),
-	nothing set in and minus one. */
-	int insertGiven(int after, Scene s) {
+	nothing set in and minus one. With `molecule`, INSERT's: the scene is the
+	molecule's settings, read under the lock where scene `after` still shows. */
+	int insertGiven(int after, Scene s, const std::vector<Module*>* molecule = nullptr) {
 		lock.lock();
 		const int n = (int)scenes.size();
-		if (n >= MAX_SCENES) {
+		if (n >= MAX_SCENES || (molecule && n > 0 && shownLocked() != after)) {
 			lock.unlock();
 			return -1;
 		}
+		if (molecule)
+			s = captureScene(*molecule);
 		const int at = n == 0 ? 0 : std::min(std::max(after + 1, 0), n);
 		scenes.insert(scenes.begin() + at, std::move(s));
-		changed(at, false);
+		changed(at, after, {at, 1});
 		lock.unlock();
 		return at;
 	}
@@ -634,12 +734,12 @@ struct RigCore : Module, Bonder, Recaller {
 	scene showing stays the one it was, or the one that slid into its place,
 	or the new last where the last went. */
 	void deleteScene(int at) {
-		const int shown = shownForUi();
 		lock.lock();
+		const int shown = shownLocked();
 		if (at >= 0 && at < (int)scenes.size()) {
 			scenes.erase(scenes.begin() + at);
 			const int show = shown > at ? shown - 1 : shown;
-			changed(std::min(show, lastOf((int)scenes.size())), false);
+			changed(std::min(show, lastOf((int)scenes.size())), at, {at, -1});
 		}
 		lock.unlock();
 	}
@@ -647,7 +747,7 @@ struct RigCore : Module, Bonder, Recaller {
 	has just recalled itself (`handPick`), or one an undo puts back. */
 	void show(int at) {
 		lock.lock();
-		changed(std::min(std::max(at, 0), lastOf((int)scenes.size())), false);
+		changed(std::min(std::max(at, 0), lastOf((int)scenes.size())), shownLocked(), {0, 0}, true);
 		lock.unlock();
 	}
 	/** A value a hand's recall moved, for its step of undo: a param, or past
@@ -662,8 +762,7 @@ struct RigCore : Module, Bonder, Recaller {
 	clicks inside one frame each step from the last. */
 	int shownForUi() {
 		lock.lock();
-		const bool taken = adoptedNow.load(std::memory_order_acquire) == generation.load(std::memory_order_relaxed);
-		const int at = taken ? relaxed(currentNow) : wantCurrent;
+		const int at = shownLocked();
 		lock.unlock();
 		return at;
 	}
@@ -728,8 +827,8 @@ struct RigCore : Module, Bonder, Recaller {
 	bool handPick(int at, const std::vector<Module*>& molecule, std::vector<Moved>* moved, bool reset = true) {
 		if (relaxed(patchedNow))
 			return false;
-		const int was = shownForUi();
 		lock.lock();
+		const int was = shownLocked();
 		if (at >= 0 && at < (int)scenes.size()) {
 			const Scene& sc = scenes[at];
 			for (Module* m : molecule) {
@@ -757,7 +856,7 @@ struct RigCore : Module, Bonder, Recaller {
 			if (at != was && reset && restartsOn(ACT_PICK, false))
 				resetFromUi(molecule);
 		}
-		changed(std::min(std::max(at, 0), lastOf((int)scenes.size())), false);
+		changed(std::min(std::max(at, 0), lastOf((int)scenes.size())), was, {0, 0}, true);
 		lock.unlock();
 		return true;
 	}
@@ -796,17 +895,34 @@ struct RigCore : Module, Bonder, Recaller {
 		return n;
 	}
 
-	/** What the RIG holds, as JSON: the scenes, pruned to the modules the
-	rack still has where the UI has said which those are, the scene showing,
-	the rig file and the rig's note. */
-	json_t* stateJson() {
+	/** What the RIG holds, as JSON: the scenes, the scene showing, the rig
+	file and the rig's note. The scenes are whole, a module gone from the rack
+	kept in them, since this is every step of undo's snapshot, the RIG's own
+	and Rack's, and an undo brings the module back under its id; only `pruned`,
+	for the patch's save, cuts them to the modules the rack still has, where
+	the UI has said which those are. */
+	json_t* stateJson(bool pruned = false) {
 		json_t* rootJ = json_object();
+		json_object_set_new(rootJ, "layout", json_integer(scenesLayout));
 		lock.lock();
-		json_object_set_new(rootJ, "scenes", scenesToJson(scenes, liveKnown ? &live : nullptr));
+		json_object_set_new(rootJ, "scenes", scenesToJson(scenes, pruned && liveKnown ? &live : nullptr));
 		lock.unlock();
 		json_object_set_new(rootJ, "scene", json_integer(shownForUi()));
 		json_object_set_new(rootJ, "file", json_string(file.c_str()));
 		json_object_set_new(rootJ, "note", json_stringn(note.c_str(), note.size()));
+		// Until my first frame has rekeyed them, my scenes still name the ids
+		// I was handed, and so does the roster I write.
+		const Roster& names = rekeyDue ? heldRoster : roster;
+		if (!names.empty()) {
+			json_t* rJ = json_array();
+			for (const auto& one : names) {
+				json_t* oneJ = json_object();
+				json_object_set_new(oneJ, "id", json_integer(one.first));
+				json_object_set_new(oneJ, "model", json_string(one.second.c_str()));
+				json_array_append_new(rJ, oneJ);
+			}
+			json_object_set_new(rootJ, "members", rJ);
+		}
 		if (cleanKnown) {
 			json_t* cJ = json_object();
 			json_t* msJ = json_array();
@@ -891,15 +1007,17 @@ struct RigCore : Module, Bonder, Recaller {
 	/** And back: a whole new bank, which the SCENE jack, if patched, applies
 	again; `restart`, for a rig loaded, resets the molecule once it stands. */
 	void setState(json_t* rootJ, const std::map<int64_t, int64_t>* remap = nullptr, bool restart = false) {
-		std::vector<Scene> got = scenesFromJson(json_object_get(rootJ, "scenes"), remap);
+		const int layout = layoutOf(rootJ);
+		scenesLayout = layout;
+		std::vector<Scene> got = scenesFromJson(json_object_get(rootJ, "scenes"), remap, layout);
 		const int show = (int)json_integer_value(json_object_get(rootJ, "scene"));
 		lock.lock();
 		scenes = std::move(got);
-		changed(std::min(std::max(show, 0), lastOf((int)scenes.size())), true, restart);
+		changed(std::min(std::max(show, 0), lastOf((int)scenes.size())), shownLocked(), {0, 0}, true, restart);
 		lock.unlock();
 		const std::string was = file;
 		if (json_t* fJ = json_object_get(rootJ, "file"))
-			file = json_string_value(fJ) ? json_string_value(fJ) : "";
+			file = forwardSlashed(json_string_value(fJ) ? json_string_value(fJ) : "");
 		note = noteOf(rootJ);
 		// The same file held still holds what it held: a step of undo taken
 		// before a save would otherwise hand back what the file held before
@@ -922,12 +1040,13 @@ struct RigCore : Module, Bonder, Recaller {
 				size_t q;
 				json_t* vJ;
 				json_array_foreach(json_object_get(mJ, "params"), q, vJ) ps.push_back(sceneNumberOf(vJ));
+				layouts::sceneFrom(layout, ps);
 				cleanParams.push_back(ps);
 				const char* d = json_string_value(json_object_get(mJ, "data"));
 				cleanData.push_back(d ? d : "");
 			}
 			json_array_foreach(json_object_get(cJ, "models"), i, mJ) cleanModels.push_back(json_string_value(mJ) ? json_string_value(mJ) : "");
-			cleanScenes = scenesFromJson(json_object_get(cJ, "scenes"), remap);
+			cleanScenes = scenesFromJson(json_object_get(cJ, "scenes"), remap, layout);
 		}
 	}
 	/** The note `j` holds, a rig file's or the RIG's state, or none. */
@@ -935,7 +1054,16 @@ struct RigCore : Module, Bonder, Recaller {
 		json_t* nJ = json_object_get(j, "note");
 		return json_is_string(nJ) ? std::string(json_string_value(nJ), json_string_length(nJ)) : std::string();
 	}
-	json_t* dataToJson() override { return stateJson(); }
+	/** The patch's save, told by Rack just before it asks for my JSON
+	(`onSave`), is the one JSON pruned; every other, Rack's snapshots for its
+	undo, a copy, an autosave, is whole. */
+	bool savingPatch = false;
+	void onSave(const SaveEvent& e) override { savingPatch = true; }
+	json_t* dataToJson() override {
+		const bool pruned = savingPatch;
+		savingPatch = false;
+		return stateJson(pruned);
+	}
 	/** State is taken only while the RIG is being built, before the engine
 	has it: a patch loading, a rig file building one, a paste, a duplicate, an
 	undo of a delete, all of which hand a module its JSON before
@@ -962,6 +1090,95 @@ struct RigCore : Module, Bonder, Recaller {
 			return;
 		}
 		setState(rootJ);
+		if (built)
+			return;
+		heldRoster.clear();
+		size_t i;
+		json_t* oneJ;
+		json_array_foreach(json_object_get(rootJ, "members"), i, oneJ) {
+			const char* m = json_string_value(json_object_get(oneJ, "model"));
+			heldRoster.push_back({json_integer_value(json_object_get(oneJ, "id")), m ? m : ""});
+		}
+		rekeyDue = !heldRoster.empty();
+	}
+	/** My scenes, and the file's, their ids passed through `to`, an id it
+	does not name kept as it is: a copy of me finding its own modules. */
+	void rekey(const std::map<int64_t, int64_t>& to) {
+		auto one = [&](const Scene& sc) {
+			Scene out;
+			for (const auto& kv : sc) {
+				const auto it = to.find(kv.first);
+				out[it != to.end() ? it->second : kv.first] = kv.second;
+			}
+			return out;
+		};
+		lock.lock();
+		for (Scene& sc : scenes)
+			sc = one(sc);
+		const int at = shownLocked();
+		changed(at, at);
+		lock.unlock();
+		for (Scene& sc : cleanScenes)
+			sc = one(sc);
+		cleanAsked = false;
+	}
+	/** My scenes and the file's, saved in an older layout, taken through
+the steps it owes (`layouts::sceneUpgrade`), each module's values with
+`around` saying where it stands, once: `around` gives false while a module
+the values name has not yet taken its own steps or a wake has not said
+where it stands, and nothing is done until every one has; one not standing
+is passed over. The file's params, by place, are `models`' modules'. */
+	template <typename Stands>
+	void upgradeScenes(const std::vector<Module*>& models, Stands around) {
+		if (scenesLayout >= SAVE_LAYOUT)
+			return;
+		std::map<int64_t, std::pair<std::string, layouts::Around>> at;
+		auto look = [&](int64_t id) {
+			if (at.count(id))
+				return true;
+			Module* m = APP->engine->getModule(id);
+			layouts::Around a;
+			if (m && !around(m, a))
+				return false;
+			at[id] = {m ? m->model->slug : std::string(), a};
+			return true;
+		};
+		lock.lock();
+		std::vector<Scene> bank = scenes;
+		lock.unlock();
+		for (const Scene& sc : bank)
+			for (const auto& kv : sc)
+				if (!look(kv.first))
+					return;
+		for (const Scene& sc : cleanScenes)
+			for (const auto& kv : sc)
+				if (!look(kv.first))
+					return;
+		for (size_t k = 0; k < models.size() && k < cleanParams.size(); k++)
+			if (models[k] && !look(models[k]->id))
+				return;
+		auto one = [&](Scene& sc) {
+			for (auto& kv : sc) {
+				const auto& it = at[kv.first];
+				if (!it.first.empty())
+					layouts::sceneUpgrade(it.first, scenesLayout, kv.second, it.second);
+			}
+		};
+		lock.lock();
+		for (Scene& sc : scenes)
+			one(sc);
+		const int shown = shownLocked();
+		changed(shown, shown);
+		lock.unlock();
+		for (Scene& sc : cleanScenes)
+			one(sc);
+		for (size_t k = 0; k < models.size() && k < cleanParams.size(); k++)
+			if (models[k]) {
+				const auto& it = at[models[k]->id];
+				layouts::sceneUpgrade(it.first, scenesLayout, cleanParams[k], it.second);
+			}
+		cleanAsked = false;
+		scenesLayout = SAVE_LAYOUT;
 	}
 	/** Initialize makes the RIG one fresh from the browser: no scenes, no note, no rig file. Its undo
 	and its redo are Rack's own, the RIG's whole state handed back through
@@ -985,8 +1202,9 @@ struct RigCore : Module, Bonder, Recaller {
 		resetStates.push_back(stateJson());
 		lock.lock();
 		scenes.clear();
-		changed(0, true);
+		changed(0, shownLocked(), {0, 0}, true);
 		lock.unlock();
+		scenesLayout = SAVE_LAYOUT;
 		file.clear();
 		note.clear();
 		cleanKnown = false;

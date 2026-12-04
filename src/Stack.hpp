@@ -24,32 +24,35 @@ A Poly and a Mix use it: with two cables or more stacked in IN, each cable
 gives its rows in the cable's own colour; one cable is read plainly, its
 channels the rows. A polyphonic cable in a stack gives every channel it
 carries, one after the other, so two Polys' cables stacked on a third are
-combined, not mixed: two channels and three are five. Sixteen rows at most;
-the channels past them are counted (`past`), for the tooltip. */
+combined, not mixed: two channels and three are five. Sixty-four rows at
+most, a Mix's (a Poly keeps sixteen of them), and as many cables, since every
+cable is a row at least: a cable past them would have no row to give; the
+channels past the last row are counted (`past`), for the tooltip. */
 struct Stack {
-	static const int MAX = 16;
+	static const int ROWS = 64;
+	static const int CABLES = ROWS;
 
 	// Written by the UI under a sequence count, odd while it writes, so the
 	// engine takes a list whole or not at all.
 	std::atomic<uint32_t> seq{0};
 	std::atomic<int> n{0};
-	std::atomic<int64_t> ids[MAX];
-	std::atomic<int> outs[MAX];
-	std::atomic<uint32_t> rgbs[MAX];
+	std::atomic<int64_t> ids[CABLES];
+	std::atomic<int> outs[CABLES];
+	std::atomic<uint32_t> rgbs[CABLES];
 
 	// The engine's copy, the last whole list it took.
 	uint32_t taken = 0;
 	int an = 0;
-	int64_t aid[MAX] = {};
-	int aout[MAX] = {};
-	uint32_t argb[MAX] = {};
-	uint32_t rowRgb[MAX] = {}; // each row's cable's colour, for the last read
-	int rowCable[MAX] = {};    // and which cable it is, counted from nought in the stacking's order
+	int64_t aid[CABLES] = {};
+	int aout[CABLES] = {};
+	uint32_t argb[CABLES] = {};
+	uint32_t rowRgb[ROWS] = {}; // each row's cable's colour, for the last read
+	int rowCable[ROWS] = {};    // and which cable it is, counted from nought in the stacking's order
 	int rows = 0;
-	int past = 0; // the channels of the last read past the sixteenth row, left out
+	int past = 0; // the channels of the last read past the last row, left out
 
 	Stack() {
-		for (int i = 0; i < MAX; i++) {
+		for (int i = 0; i < CABLES; i++) {
 			ids[i].store(-1, std::memory_order_relaxed);
 			outs[i].store(0, std::memory_order_relaxed);
 			rgbs[i].store(0, std::memory_order_relaxed);
@@ -63,9 +66,9 @@ struct Stack {
 		const uint32_t s = seq.load(std::memory_order_acquire);
 		if (!(s & 1) && s != taken) {
 			const int k = n.load(std::memory_order_relaxed);
-			int64_t id[MAX];
-			int out[MAX];
-			uint32_t rgb[MAX];
+			int64_t id[CABLES];
+			int out[CABLES];
+			uint32_t rgb[CABLES];
 			for (int i = 0; i < k; i++) {
 				id[i] = ids[i].load(std::memory_order_relaxed);
 				out[i] = outs[i].load(std::memory_order_relaxed);
@@ -94,8 +97,8 @@ struct Stack {
 			// A cable whose source has gone, or gives no channel at the
 			// moment, is still a row, at nought, so the rows stay put.
 			const int ch = o ? std::max(o->getChannels(), 1) : 1;
-			past += std::max(k + ch - MAX, 0);
-			for (int c = 0; c < ch && k < MAX; c++, k++) {
+			past += std::max(k + ch - ROWS, 0);
+			for (int c = 0; c < ch && k < ROWS; c++, k++) {
 				v[k] = o ? o->getVoltage(c) : 0.f;
 				rowRgb[k] = argb[i];
 				rowCable[k] = i;

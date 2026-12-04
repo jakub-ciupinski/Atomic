@@ -761,8 +761,9 @@ inline void paintStickyNote(NVGcontext* vg, float cx, float cy, float side, bool
 /** A part of a whole as a pie: a disc of `r` pixels centred on (`cx`,
 `cy`), ghosted whole as a dark segment is, and while it is on (`whole` above
 nought) its rim lit and its inside lit from the top round clockwise, as a
-clock's hand sweeps, by `part` of `whole`, so on at nought is the lit rim
-alone and a half the right half lit; off, the ghost alone, so it is there to
+clock's hand sweeps, by `part` of `whole`, or counter-clockwise by a
+negative `part`, so on at nought is the lit rim alone and a half the right
+half lit, minus a half the left; off, the ghost alone, so it is there to
 be found and pressed. Round where the hex mark is square (`drawHexMark`), so
 the two never read as one. A readout's end mark (`CellMark::PIE`), a rate's
 fraction beside its last cell. */
@@ -781,16 +782,16 @@ inline void paintPie(NVGcontext* vg, float cx, float cy, float r, int part, int 
 	nvgStrokeWidth(vg, w);
 	nvgStrokeColor(vg, col);
 	nvgStroke(vg);
-	if (part <= 0)
+	if (part == 0)
 		return;
 	nvgBeginPath(vg);
-	if (part >= whole)
+	if (std::abs(part) >= whole)
 		nvgCircle(vg, cx, cy, r);
 	else {
 		// The one place the part becomes a float: an angle to draw.
 		const float a0 = -0.5f * (float)M_PI, a1 = a0 + 2.f * (float)M_PI * (float)part / (float)whole;
 		nvgMoveTo(vg, cx, cy);
-		nvgArc(vg, cx, cy, r, a0, a1, NVG_CW);
+		nvgArc(vg, cx, cy, r, a0, a1, part > 0 ? NVG_CW : NVG_CCW);
 		nvgClosePath(vg);
 	}
 	nvgFillColor(vg, col);

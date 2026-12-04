@@ -69,6 +69,37 @@ struct Routed {
 	void clear() { on = 0; }
 };
 
+/** What each lane has fired for its reader's serial of steps begun, so a
+landing re-aimed inside its window with no step begun fires nothing that
+lane already fired for that serial, as the reader's own jack does not (one
+pulse, one decision): a Trg's rings' own jacks and a step's TRG alike. */
+struct Strikes {
+	uint32_t began[MAX_LANES] = {};
+	int fired[MAX_LANES] = {};
+	/** Of the bits `m` lane `lane` strikes for serial `b`, re-aimed where
+	`again`, those that fire. */
+	int take(int lane, int m, uint32_t b, bool again) {
+		const int l = clamp(lane, 0, MAX_LANES - 1);
+		const bool same = began[l] == b;
+		if (again && same)
+			m &= ~fired[l];
+		fired[l] = same ? fired[l] | m : m;
+		began[l] = b;
+		return m;
+	}
+};
+
+/** A step's output jack, as its variant says while a Seq steps the member
+(`Cartridge::writeStepJack`): OUT the value, as standing alone; TRG a
+trigger as a playhead lands on the step, one channel a playhead, channel n
+playhead n as JUMP numbers them. */
+enum StepOut { STEP_OUT, STEP_TRG, STEP_OUTS };
+/** A step's IN jack, as its variant says while a Seq steps the member
+(`Cartridge::hearJumps`): SET the cable sets the step, as standing alone;
+JUMP a trigger sends the Seq's playhead to this step, the cable lent and
+carrying no value. */
+enum StepIn { STEP_SET, STEP_JUMP, STEP_INS };
+
 /** A cartridge: a member of its kind's block, the peer chain; acting when
 nobody has claimed it, which is shaping the window of what stands to its right
 if it is a shaper, and whatever its own jack does with its own cable. It never
@@ -122,8 +153,7 @@ struct Cartridge : Member, MemberFace {
 		wake();
 	}
 	// The pointer resting on a Qnt, for a Seq's preview alone: a Qnt
-	// previews on hover, but a hover is not a hand on it, so a Seq in
-	// ONCE, which hears a hand alone, does not sound it.
+	// previews on hover as well as under a hand.
 	std::atomic<bool> hovered{false};
 	void hover() {
 		hovered.store(true, std::memory_order_relaxed);
@@ -147,9 +177,14 @@ struct Cartridge : Member, MemberFace {
 	ends is a change like any other: the only thing here the rig cannot see
 	as a jack or a param, so it is the only thing the hold subscribes for.
 	The press itself arrives as a poke from the widget that wrote it. */
-	bool wantsTick() override { return holdUntil >= 0 || hoverUntil >= 0; }
+	bool wantsTick() override { return holdUntil >= 0 || hoverUntil >= 0 || trigHigh != 0; }
 	bool everySample(const ProcessArgs& args) override {
-		bool ended = false;
+		// A step's jacks cost a test each where their variants are off: no
+		// trigger high, and IN neither in JUMP nor lent to it, where
+		// `hearJumps` would only find nothing to hear (`jumpHigh` is
+		// nought whenever the cable is not lent).
+		tickStepJack(args);
+		bool ended = (cv.lent || stepIn() == STEP_JUMP) && hearJumps(args);
 		if (holdUntil >= 0 && args.frame >= holdUntil) {
 			holdUntil = -1;
 			ended = true;
@@ -208,6 +243,182 @@ struct Cartridge : Member, MemberFace {
 		}
 		return m;
 	}
+	// ---- A step's jacks ------------------------------------------------------
+	// A member whose output jack has variants under a Seq says which jack and
+	// which param (`stepJacks`); standing alone, or past every Seq, the jack is
+	// its OUT as ever, the param kept for when a Seq steps it again.
+	int stepOutJack = -1, stepOutParam = -1;
+	void stepJacks(int jack, int outParam) {
+		stepOutJack = jack;
+		stepOutParam = outParam;
+	}
+	/** Whether a Seq steps my block, as the parse dealt the lanes; and, for a
+	screen, as the last wake published them. */
+	bool stepped() const { return nlanes > 0; }
+	bool steppedNow() const { return (relaxed(lanesPacked) & 0xf) > 0; }
+	/** The variant of the output jack in force: the param's, an integer at
+	its source, while a Seq steps me, OUT otherwise. And the same for a
+	screen. */
+	int stepOut() const { return stepped() ? stepOutSet() : STEP_OUT; }
+	int stepOutShown() const { return steppedNow() ? stepOutSet() : STEP_OUT; }
+	int stepOutSet() const {
+		return stepOutParam >= 0 ? clamp(wholeOf(params[stepOutParam].value), 0, STEP_OUTS - 1) : STEP_OUT;
+	}
+	// The triggers, one a playhead: lane n's high until frame
+	// `trigUntil[n]`, the length the Seq striking me gives its own
+	// (`Seq::fireFrames`), while bit n of `trigHigh` says so, so a step no
+	// trigger is high on asks nothing of a sample.
+	int64_t trigUntil[MAX_LANES] = {};
+	uint8_t trigHigh = 0;
+	Strikes stepStrikes;
+	/** The jack written whole as the variant says, from the triggers as they
+	stand: at a publish, a strike, a preview and a trigger's end alike, so
+	whichever comes last in a sample is the jack. Under TRG it is a channel
+	a playhead walking my block, channel n the lane the parse numbered n,
+	which is the playhead a poly cable's channel n jumps (`walkedBy`): one
+	Seq, one channel. Under OUT it writes nothing, the member's own publish
+	being the jack. */
+	void writeStepJack() {
+		if (stepOut() != STEP_OUT)
+			writeTriggers();
+	}
+	/** The same, the variant known to be TRG. */
+	void writeTriggers() {
+		if (stepOutJack < 0)
+			return;
+		Output& o = outputs[stepOutJack];
+		const int n = std::max(nlanes, 1);
+		o.setChannels(n);
+		for (int c = 0; c < n; c++)
+			o.setVoltage((trigHigh >> c) & 1 ? TRIG_VOLTS : 0.f, c);
+	}
+	/** A member's publish: whether the variant wrote the jack, so the
+	member writes its OUT only where it did not. */
+	bool stepJackWrites() {
+		if (stepOut() == STEP_OUT) {
+			trigHigh = 0; // a trigger left over from a Seq gone or a variant turned
+			return false;
+		}
+		writeTriggers();
+		return true;
+	}
+	/** Lane `lane`'s trigger fired, ending on frame `until`. */
+	void fireStep(int lane, int64_t until) {
+		if (lane < 0 || lane >= nlanes)
+			return;
+		written();
+		const uint8_t bit = (uint8_t)(1u << lane);
+		trigUntil[lane] = trigHigh & bit ? std::max(trigUntil[lane], until) : until;
+		trigHigh |= bit;
+		writeStepJack();
+	}
+	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) override {
+		if (stepOut() == STEP_OUT || !stepStrikes.take(lane, 1, began, again))
+			return;
+		fireStep(lane, until);
+	}
+	void previewed(int lane, int64_t until) override {
+		if (stepOut() != STEP_OUT)
+			fireStep(lane, until);
+	}
+	// The IN jack's variant, the same way: SET standing alone or past every
+	// Seq, the param kept.
+	int stepInParam = -1;
+	void stepIns(int inParam) { stepInParam = inParam; }
+	int stepInSet() const {
+		return stepInParam >= 0 ? clamp(wholeOf(params[stepInParam].value), 0, STEP_INS - 1) : STEP_SET;
+	}
+	int stepIn() const { return stepped() ? stepInSet() : STEP_SET; }
+	int stepInShown() const { return steppedNow() ? stepInSet() : STEP_SET; }
+	// In JUMP, a trigger on any channel of IN: the channels standing high (a
+	// Schmitt trigger a bit each, TRIG_LOW and TRIG_HIGH, low while no cable
+	// is lent, so a cable that arrives already high is an edge).
+	uint16_t jumpHigh = 0;
+	// The Seqs walking me, told at the parse (`walkedBy`), each with the
+	// playhead a poly cable's channel addresses, and the jumps heard for each
+	// and not yet taken, a bit a walker. A jump is an ask of the Seq, as its
+	// own reset is: heard, it marks the Seq for a whole wake and waits for a
+	// whole walk to take it (`takeJump`), so a wake the Seq makes for its
+	// ramp alone, a glide, BLEP's tail, a block of CRVs, can never let it
+	// pass. Kept as a stamp of the frame it rose on, it was lost on every
+	// such wake, and a self-patched jump always arrives on one.
+	tree::Node* walkers[MAX_LANES] = {};
+	int walkerLane[MAX_LANES] = {};
+	int nwalkers = 0;
+	uint8_t jumpWaiting = 0;
+	/** At the parse, after `addLane`: `seq` walks me as playhead `lane`,
+	counted from nought as the rig numbers them, -1 past the last. */
+	void walkedBy(tree::Node* seq, int lane) {
+		if (nwalkers >= MAX_LANES)
+			return;
+		walkers[nwalkers] = seq;
+		walkerLane[nwalkers++] = lane;
+	}
+	/** On every sample my IN moves, and on every stir, which a variant
+	turned and a parse both are: the cable lent while JUMP is in force, the
+	watch table built again to hear every channel of it, and the rises
+	taken, a mono cable's for every playhead and a poly one's channel n for
+	playhead n. Whether a trigger rose, to wake the rig. */
+	bool hearJumps(const ProcessArgs& args) {
+		const bool lend = stepIn() == STEP_JUMP;
+		if (lend != cv.lent) {
+			cv.lent = lend;
+			bumpWiring(); // `channelsHeard` moved
+		}
+		if (!lend || !cv.cabled()) {
+			jumpHigh = 0;
+			return false;
+		}
+		const int n = std::max(cv.port->getChannels(), 1);
+		uint16_t high = 0;
+		for (int c = 0; c < n; c++) {
+			const float v = cv.port->getVoltage(c);
+			if ((jumpHigh >> c) & 1 ? v > TRIG_LOW : v >= TRIG_HIGH)
+				high |= (uint16_t)(1u << c);
+		}
+		const uint16_t rose = high & ~jumpHigh;
+		jumpHigh = high;
+		if (!rose)
+			return false;
+		for (int i = 0; i < nwalkers; i++) {
+			const int l = walkerLane[i];
+			if (n == 1 || (l >= 0 && l < PORT_MAX_CHANNELS && ((rose >> l) & 1))) {
+				jumpWaiting |= (uint8_t)(1u << i);
+				walkers[i]->markJump();
+			}
+		}
+		return true;
+	}
+	/** Whether a jump waits here for `seq`, taking it. */
+	bool takeJump(const tree::Node* seq) {
+		for (int i = 0; i < nwalkers; i++)
+			if (walkers[i] == seq && ((jumpWaiting >> i) & 1)) {
+				jumpWaiting &= (uint8_t) ~(1u << i);
+				return true;
+			}
+		return false;
+	}
+	/** The jack's channels a member listens to on IN: a JUMP's every one. */
+	int jumpHeard(int own) const { return cv.lent ? PORT_MAX_CHANNELS : own; }
+	/** A cable in my jack carrying its value, for a screen: lent to JUMP, it
+	carries none. */
+	std::atomic<bool> lentNow{false};
+	bool pluggedNow() { return fedJack().cabled() && !relaxed(lentNow); }
+
+	/** The channels my jack means, its own `own` under OUT (`channelsMeant`). */
+	int stepWidth(int own) const { return stepOut() == STEP_TRG ? std::max(nlanes, 1) : own; }
+	/** The triggers ended on their frames. */
+	void tickStepJack(const ProcessArgs& args) {
+		if (!trigHigh)
+			return;
+		const uint8_t was = trigHigh;
+		for (int l = 0; l < MAX_LANES; l++)
+			if (((trigHigh >> l) & 1) && args.frame >= trigUntil[l])
+				trigHigh &= (uint8_t) ~(1u << l);
+		if (trigHigh != was)
+			writeStepJack();
+	}
+
 	// ---- The graph ---------------------------------------------------------
 	// Two slots every kind but the Trg has: the peer of my own kind, claimed,
 	// a block being a chain of them at distance one; and the shaper my window
@@ -302,6 +513,8 @@ struct Cartridge : Member, MemberFace {
 		nusers = 0;
 		useTold = -1;
 		nlanes = 0;
+		nwalkers = 0;
+		jumpWaiting = 0;
 		routed.clear();
 		// Whoever fed me is settling too, and feeds me again if still there.
 		feedSeen = false;
@@ -335,11 +548,11 @@ struct Cartridge : Member, MemberFace {
 	std::atomic<float> fedVNow{0.f};
 	/** A cable in my jack or a Poly feeding it, for the screens: the cable
 	is Rack's port, the feed the published one. */
-	bool jackLiveNow() { return relaxed(fedNow) || fedJack().plugged(); }
+	bool jackLiveNow() { return relaxed(fedNow) || pluggedNow(); }
 	/** And the voltage my jack holds, the same way (`JackWatch::get`). */
 	float jackNow() {
 		JackWatch& j = fedJack();
-		return j.plugged() ? j.port->getVoltage() : relaxed(fedNow) ? relaxed(fedVNow) : 0.f;
+		return pluggedNow() ? sane(j.port->getVoltage()) : relaxed(fedNow) ? relaxed(fedVNow) : 0.f;
 	}
 	/** The one jack a Poly's channel stands in for. */
 	virtual JackWatch& fedJack() { return cv; }
@@ -358,7 +571,7 @@ struct Cartridge : Member, MemberFace {
 	/** Fed by a Poly and following it, for a screen: the feed published and
 	no cable of my own over it; a member set aside by hand never is, its feed
 	being refused. A Trg says so of its rings. */
-	virtual bool followingNow() { return relaxed(fedNow) && !fedJack().plugged(); }
+	virtual bool followingNow() { return relaxed(fedNow) && !pluggedNow(); }
 	std::vector<Cartridge*> fedBefore; // the members my Poly feeds before me, in rig order
 	int feedAt = -1; // the first channel of the Poly I took this wake, minus one for none
 	bool feederCabled = false; // my Poly has a cable in IN this wake, whether or not it reached me
@@ -409,6 +622,13 @@ struct Cartridge : Member, MemberFace {
 		if (live) {
 			k.wasLive = true;
 			k.wasFedOnly = !cv.plugged();
+			k.letGo = -1.f;
+			return;
+		}
+		// Lent to JUMP, the cable is still there and set nothing: the hand's
+		// setting stands, and nothing is kept.
+		if (cv.lent) {
+			k.wasLive = false;
 			k.letGo = -1.f;
 			return;
 		}
@@ -550,9 +770,11 @@ struct Cartridge : Member, MemberFace {
 		shownColorWork = colorRead >= 0 ? colorRead : colorWork >= 0 ? colorWork : restColor();
 		shownColorNow.store(shownColorWork, std::memory_order_relaxed);
 		actingNow.store(actingWork, std::memory_order_relaxed);
-		fedNow.store(fedJack().fed, std::memory_order_relaxed);
+		fedNow.store(fedJack().fed && !fedJack().lent, std::memory_order_relaxed);
+		lentNow.store(cv.lent, std::memory_order_relaxed);
 		fedVNow.store(fedJack().fedV, std::memory_order_relaxed);
-		feedSeenNow.store(feedSeen, std::memory_order_relaxed);
+		// Lent to JUMP, no channel is offered to follow or set aside.
+		feedSeenNow.store(feedSeen && !fedJack().lent, std::memory_order_relaxed);
 	}
 	/** A reader's colour on me: the leftmost, the first to write, owns it. */
 	void readBy(int col) override {
@@ -600,11 +822,9 @@ struct Cartridge : Member, MemberFace {
 	anything reads the block, and that is the difference this asks about. */
 	bool claimedByReader() const { return tree::walked(told()); }
 
-	void evaluate(const ProcessArgs& args) override {
-		pullFeed();
-		winIn.take(windowArriving());
-		prepare(winIn, args);
-		// A press on the screen holds for a moment, for a Seq's preview.
+	/** A press on a screen holds for a moment, for a Seq's preview, and a
+	hover the same: read at every wake of mine, whichever evaluate runs. */
+	void takeHand(const ProcessArgs& args) {
 		if (taken(touched))
 			holdUntil = args.frame + (int64_t)(0.1f * args.sampleRate);
 		heldNow = holdUntil >= 0 && args.frame < holdUntil;
@@ -615,6 +835,12 @@ struct Cartridge : Member, MemberFace {
 		hoveredNow = hoverUntil >= 0 && args.frame < hoverUntil;
 		if (!hoveredNow)
 			hoverUntil = -1;
+	}
+	void evaluate(const ProcessArgs& args) override {
+		pullFeed();
+		winIn.take(windowArriving());
+		prepare(winIn, args);
+		takeHand(args);
 		// What I make of nothing arriving, for my jack; and, acting, the
 		// window I hand to my right.
 		const bool acting = acts();

@@ -22,13 +22,17 @@ EXTRA_CXXFLAGS += -std=c++17
 # landing on the last step, 24 PPQN counting a beat, a whole-step turn) that
 # bit decides it the other way: the sim at the SDK's flags alone fails 14 of
 # its checks, at either of these two alone still 7 or 3, at both none. The
-# rest of the flag (no signed zeros, no trapping) stays, as does -O3. Without
+# rest of the flag (no signed zeros, no trapping) stays, as does -O3. The
+# umbrella itself is turned off and those two named again, since GCC keys
+# rewrites on the umbrella alone (a division by a constant made a reciprocal
+# multiply, a compare folded) with both of its parts turned off, where clang
+# does not. Without
 # reassociation the compiler no longer splits a long sum into vectors by
 # itself, so a hot one is written in lanes (Decimate4 in Blep.hpp). Every
 # platform alike, release and dev, the tools too. The sim builds at exactly the
 # flags this ends with (`make shipped-flags`, read by sim/flags.sh), so the
 # sim and the plugin cannot part again.
-EXTRA_FLAGS += -fno-associative-math -fno-reciprocal-math
+EXTRA_FLAGS += -fno-unsafe-math-optimizations -fno-signed-zeros -fno-trapping-math -ffp-contract=fast
 
 # Everything below is for a mac target, chosen by the target the SDK's arch.mk
 # works out (CROSS_COMPILE, else the compiler's own), never by the host, so a

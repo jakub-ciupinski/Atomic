@@ -304,7 +304,7 @@ is already on the screen as part of one wider shape. And when nobody has marked
 a module this frame (its run's painter scrolled out of view and Rack never drew
 it), the panel and the parts paint themselves alone. Nothing is predicted: a
 member finds out by looking. */
-enum GroundJob { PLATE_JOB, PARTS_JOB, BRACKET_JOB, TILE_JOB, LIT_JOB };
+enum GroundJob { PLATE_JOB, PARTS_JOB, BRACKET_JOB, TILE_JOB, LIT_JOB, CURVE_JOB };
 /** True while the static picture is being painted into a tile: a panel
 asked to draw then puts down its title and captions and no plate, whatever
 the marks say, because the tile has the plate already. */

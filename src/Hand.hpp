@@ -682,6 +682,7 @@ struct EdgeLampParam : Hovered<VerticalDragParam>, DarkFace {
 	}
 	void step() override {
 		visible = module ? !shown || shown() : inBrowser;
+		foldTypedSwitch(this);
 		VerticalDragParam::step();
 	}
 	void onButton(const ButtonEvent& e) override {
@@ -1102,42 +1103,247 @@ inline GlyphButton* addStepArrow(Widget* parent, Vec pos, Vec size, ArrowDir dir
 	});
 }
 
-/** The strip either side of a plate's title a variant arrow stands in, the
-RIG's scene arrows' width. */
+/** The strip at either edge of the panel a variant arrow stands in, the
+RIG's scene arrows' width, beside a title or a jack alike. */
 const float VARIANT_ARROW_W = 3.f;
-/** A module's variant arrows, either side of its title in the plate's ink and
-shown only while the hand is over the module (`show`, from the widget's
-step): the module has `n` variants, `at` says which of them stands, and an
-arrow takes it to the next or the previous round the ends (`stepRound`),
-`go(i)` making variant `i` the one; each arrow's tip says which way
+/** A variant arrow: the step arrow centred in its strip, the whole strip the
+hand's, in the panel's ink, which stands clear of an output block's dark
+(`BLOCK_INSET`). Round a jack it says on the bracket's hint line what
+command does with it (`G_VARIANT_ONE`, `G_VARIANT_SEQS`), being no param to carry it; beside
+a title it says nothing of its own, so the line says what stands under it. */
+struct VariantArrow : GlyphButton, HintSource {
+	Hinted words;
+	const Hinted* hinted() override {
+		Widget* at = nullptr;
+		return !words.gestures.empty() ? &words : parent ? hintedOf(parent, at) : nullptr;
+	}
+};
+/** A module's variant arrows, two step arrows shown only while the hand is
+over the module (`show`, from the widget's step) and, where `offered` says
+so, only while the variants are on offer: the module has `n` variants, `at`
+says which of them stands, and an arrow takes it to the next or the previous
+round the ends (`stepRound`), `go(i, held)` making variant `i` the one, with
+`held` where the jack's gesture was held. Each arrow's tip says which way
 (`variantStepName`) and never names where, and `lesson` is the left arrow's
-and the right's, or one for both where a module has two variants and either
-arrow is the other one, which is still a wrap. The Qnt's, the Clock's and the
-Atn's. */
+and the right's, or one for both where there are two variants and either
+arrow is the other one, which is still a wrap. One component, one size, one
+place across, one hit area (`place`), standing two ways: either side of a
+plate's title (`add`), the Qnt's, the Clock's and the Atn's, which set the
+module alone; or either side of a jack (`addAround`), level with it, a click
+and a command-click each reaching what its owner says (a step's jacks: the
+block, and the step alone), the gesture said on the hint line. */
 struct VariantArrows {
 	GlyphButton* arrow[2] = {nullptr, nullptr};
+	/** Whether the variants are on offer now, asked as the arrows are shown;
+	none for always. */
+	std::function<bool()> offered;
+	using Go = std::function<void(int, bool)>;
 	void add(Widget* w, int n, std::function<int()> at, std::function<void(int)> go, const std::string lesson[2]) {
-		for (int side = 0; side < 2; side++) {
-			const int by = side ? 1 : -1;
-			GlyphButton* a = addStepArrow(w, Vec(side ? PANEL_W - VARIANT_ARROW_W : 0.f, BRACKET_H),
-			                              Vec(VARIANT_ARROW_W, SCREEN_Y - BRACKET_H), side ? ARROW_RIGHT : ARROW_LEFT);
-			a->ink = []() { return INK; };
-			a->act = [=]() { go(stepRound(at(), by, n)); };
-			a->tipOf = [=]() { return std::string(variantStepName(by)); };
-			a->lesson = lesson[side];
-			a->visible = false;
-			arrow[side] = a;
-		}
+		for (int side = 0; side < 2; side++)
+			wire(place(w, side, BRACKET_H, SCREEN_Y - BRACKET_H), side, n, at, [go](int i, bool) { go(i); }, lesson[side]);
 	}
 	void add(Widget* w, int n, std::function<int()> at, std::function<void(int)> go, const std::string& lesson) {
 		const std::string both[2] = {lesson, lesson};
 		add(w, n, at, go, both);
 	}
+	/** Either side of the jack centred at `jack`, in mm on `w`'s panel, the
+	strip as high as the jack. `whole` is what command does, said on the
+	hint line: a step alone where a click sets its block, or for a SEQ's own
+	jack every SEQ beside it. */
+	void addAround(Widget* w, Vec jack, int n, std::function<int()> at, Go go, const std::string& lesson,
+	               const Gesture* whole) {
+		for (int side = 0; side < 2; side++) {
+			VariantArrow* a = place(w, side, jack.y - JACK_R, 2.f * JACK_R);
+			a->words.gestures = {whole};
+			a->words.hint = hintOf(a->words.gestures);
+			wire(a, side, n, at, go, lesson, whole);
+		}
+	}
 	void show(Widget* w) {
-		const bool over = pointerWithin(w);
+		const bool on = pointerWithin(w) && (!offered || offered());
 		for (GlyphButton* a : arrow)
 			if (a)
-				a->visible = over;
+				a->visible = on;
+	}
+
+  private:
+	/** The arrow on `side` of `w`'s panel, its strip from `y` down `h`, in mm. */
+	static VariantArrow* place(Widget* w, int side, float y, float h) {
+		VariantArrow* a = createWidget<VariantArrow>(mm2px(Vec(side ? PANEL_W - VARIANT_ARROW_W : 0.f, y)));
+		a->box.size = mm2px(Vec(VARIANT_ARROW_W, h));
+		const ArrowDir dir = side ? ARROW_RIGHT : ARROW_LEFT;
+		a->glyph = [dir](NVGcontext* vg, float cx, float cy, NVGcolor col) { paintArrow(vg, cx, cy, dir, col); };
+		a->ink = []() { return INK; };
+		w->addChild(a);
+		return a;
+	}
+	void wire(GlyphButton* a, int side, int n, std::function<int()> at, Go go, const std::string& lesson,
+	          const Gesture* whole = nullptr) {
+		const int by = side ? 1 : -1;
+		a->act = [=]() { go(stepRound(at(), by, n), whole && Hand::held(*whole)); };
+		a->tipOf = [=]() { return std::string(variantStepName(by)); };
+		a->lesson = lesson;
+		a->visible = false;
+		arrow[side] = a;
+	}
+};
+
+/** A jack with no face of its own, standing under a part that is its face
+and takes the hand for it: a TRG's ring, over its two jacks, hands them what
+is theirs, and a POLY's row lets its jack through to the pointer only while
+the cabling key is held (`key`, command, said by the part's own hint). The
+plug of a cable in it is drawn on its centre by Rack, as any plug.
+
+A plain press never begins a cable: a cable this jack would make new on one
+is taken away again as it is made, and only one already in it may be picked
+up. A press with the key held on a jack with no cable begins one, Rack's own
+new cable, command being the cabling key; on a jack with one, the stroke
+lifts the top cable here the way Rack's jack lifts one on a plain press: the
+plug off, to the top of the plugs, the cable's removal noted, and on the
+drop either a move (the removal and the cable where it now stands, one
+undo) or, dropped on nothing, a removal. */
+struct HiddenJack : PortWidget {
+	void draw(const DrawArgs& args) override {}
+	/** Whether I am drawn while I am there for the hand: a POLY's row
+	shows where its jack is with Rack's own plug's ring (`drawLayer`), a
+	TRG's ring being its own jacks' face. */
+	bool reveals = false;
+	/** The ring, Rack's own plug's, on its centre, solid inside, so it
+	stands over whatever the part that is my face shows rather than letting
+	it through; a plug standing there instead once a cable is in. */
+	static std::shared_ptr<window::Svg> ring() {
+		static std::shared_ptr<window::Svg> svg = window::Svg::load(asset::system("res/ComponentLibrary/PlugPort.svg"));
+		return svg;
+	}
+	/** The ring's width, a jack's face, or nought while it has not loaded. */
+	static float ringWidth() {
+		std::shared_ptr<window::Svg> r = ring();
+		return r && r->handle ? r->getSize().x : 0.f;
+	}
+	void drawLayer(const DrawArgs& args, int layer) override {
+		if (layer != 1 || !reveals || cabled())
+			return;
+		std::shared_ptr<window::Svg> ring = HiddenJack::ring();
+		if (!ring || !ring->handle)
+			return;
+		const Vec size = ring->getSize();
+		nvgBeginPath(args.vg);
+		nvgCircle(args.vg, box.size.x / 2.f, box.size.y / 2.f, size.x / 2.f);
+		nvgFillColor(args.vg, RING_DARK);
+		nvgFill(args.vg);
+		nvgSave(args.vg);
+		nvgTranslate(args.vg, (box.size.x - size.x) / 2.f, (box.size.y - size.y) / 2.f);
+		window::svgDraw(args.vg, ring->handle);
+		nvgRestore(args.vg);
+	}
+	CableWidget* lifted = nullptr;        // the cable a command stroke holds
+	history::CableRemove* liftedAt = nullptr; // where it stood
+	const Gesture* key = nullptr;         // the cabling key, said by the part that is my face
+	void onDragStart(const DragStartEvent& e) override {
+		if (e.button == GLFW_MOUSE_BUTTON_LEFT && key && Hand::held(*key)) {
+			if (cabled())
+				lift();
+			else
+				PortWidget::onDragStart(e); // a new cable, Rack's own
+			return;
+		}
+		const std::vector<CableWidget*> had = APP->scene->rack->getCompleteCablesOnPort(this);
+		PortWidget::onDragStart(e);
+		for (CableWidget* cw : APP->scene->rack->getIncompleteCables())
+			if (std::find(had.begin(), had.end(), cw) == had.end()) {
+				APP->scene->rack->removeCable(cw);
+				delete cw;
+			}
+	}
+	void lift() {
+		CableWidget* cw = APP->scene->rack->getTopCable(this);
+		if (!cw)
+			return;
+		liftedAt = new history::CableRemove;
+		liftedAt->setCable(cw);
+		lifted = cw;
+		cw->getPort(type) = nullptr;
+		cw->updateCable();
+		PlugWidget* plug = cw->getPlug(type);
+		Widget* plugs = APP->scene->rack->getPlugContainer();
+		plugs->removeChild(plug);
+		plugs->addChild(plug);
+	}
+	void onDragEnd(const DragEndEvent& e) override {
+		if (!liftedAt) {
+			PortWidget::onDragEnd(e);
+			return;
+		}
+		// The cable's other end can be undone mid-stroke, a module taken
+		// away and every cable on it freed with it: the drag ends on nothing
+		// to move or to give back.
+		const std::list<Widget*>& cables = APP->scene->rack->getCableContainer()->children;
+		if (std::find(cables.begin(), cables.end(), lifted) == cables.end()) {
+			delete liftedAt;
+			liftedAt = nullptr;
+			lifted = nullptr;
+			PortWidget::onDragEnd(e);
+			return;
+		}
+		// Asked before Rack's end takes away whatever is left incomplete.
+		const bool whole = lifted->isComplete();
+		const bool home = whole && lifted->getPort(type) == this;
+		history::CableAdd* to = nullptr;
+		if (whole && !home) {
+			to = new history::CableAdd;
+			to->setCable(lifted);
+		}
+		PortWidget::onDragEnd(e);
+		if (home)
+			delete liftedAt;
+		else if (to) {
+			history::ComplexAction* moved = new history::ComplexAction;
+			moved->name = "move cable";
+			moved->push(liftedAt);
+			moved->push(to);
+			APP->history->push(moved);
+		}
+		else
+			APP->history->push(liftedAt);
+		liftedAt = nullptr;
+		lifted = nullptr;
+	}
+	bool cabled() { return module && APP->scene->rack->getTopCable(this); }
+
+	/** What a cable the hand is carrying looks for, its loose end, as two
+	bits: `WANTS_IN` for one from an output, `WANTS_OUT` for one from an
+	input; nought while no cable is carried. A cable whose fixed end is a
+	jack like me on `own` is left out, since a part patched to a part of the
+	same module is the module talking to itself: a cable from a TRG's ring
+	or a POLY's row goes out of the module or comes in from elsewhere. */
+	enum { WANTS_IN = 1, WANTS_OUT = 2 };
+	static int carried(Module* own) {
+		int wants = 0;
+		for (CableWidget* cw : APP->scene->rack->getIncompleteCables()) {
+			PortWidget* fixed = cw->outputPort ? cw->outputPort : cw->inputPort;
+			if (dynamic_cast<HiddenJack*>(fixed) && own && fixed->module == own)
+				continue;
+			wants |= cw->outputPort && !cw->inputPort ? WANTS_IN : cw->inputPort && !cw->outputPort ? WANTS_OUT : 0;
+		}
+		return wants;
+	}
+	/** Of a part's two jacks, the one a command stroke lifts a cable from:
+	the one with a cable, or with both the one whose plug is drawn on top,
+	the plug the eye sees, as Rack's own jack takes the top of a stack;
+	nullptr with neither. */
+	template <class J>
+	static J* toLift(J* in, J* out) {
+		const bool i = in && in->cabled(), o = out && out->cabled();
+		if (i && o) {
+			std::list<Widget*>& plugs = APP->scene->rack->getPlugContainer()->children;
+			for (auto it = plugs.rbegin(); it != plugs.rend(); it++)
+				if (PlugWidget* plug = dynamic_cast<PlugWidget*>(*it)) {
+					PortWidget* p = plug->getCable() ? plug->getCable()->getPort(plug->getType()) : nullptr;
+					if (p == in || p == out)
+						return p == in ? in : out;
+				}
+		}
+		return i ? in : o ? out : nullptr;
 	}
 };
 

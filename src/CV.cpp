@@ -70,6 +70,8 @@ struct CV final : Cartridge, Probe {
 	enum ParamId {
 		VALUE_PARAM,
 		OWN_PARAM, // set by hand over a Poly's channel, no face of its own
+		OUT_VARIANT_PARAM, // the OUT jack's variant while a Seq steps me, its arrows' alone
+		IN_VARIANT_PARAM,  // and the IN jack's
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -105,6 +107,10 @@ struct CV final : Cartridge, Probe {
 		configInput(IN_INPUT, "Value");
 		cv.bind(inputs[IN_INPUT]);
 		retipIn(this, IN_INPUT, {"Value", CV_IN_REPLACES "."});
+		configSwitch(OUT_VARIANT_PARAM, 0.f, STEP_OUTS - 1, STEP_OUT, "Output variant", {"OUT", "TRG"});
+		stepJacks(CV_OUTPUT, OUT_VARIANT_PARAM);
+		configSwitch(IN_VARIANT_PARAM, 0.f, STEP_INS - 1, STEP_SET, "Input variant", {"SET", "JUMP"});
+		stepIns(IN_VARIANT_PARAM);
 		configOutput(CV_OUTPUT, "Value");
 		retipOut(this, CV_OUTPUT, {"Value"});
 		slots.resolve(*map);
@@ -128,6 +134,7 @@ struct CV final : Cartridge, Probe {
 		const bool atn = got && m.atnNode;
 		const bool peers = relaxed(peersUi);
 		const bool stepped = (relaxed(lanesPacked) & 0xf) > 0; // a Seq walks the block
+		retipOut(this, CV_OUTPUT, stepOutTip(stepOutShown(), {"Value"}));
 		const char* left = qnt && atn ? (keys ? "Plays a note of the QNT's scale, within the range of the ATN to its left."
 		                                      : roll ? "Plays a note of the QNT's piano roll, within the range of the ATN to its left."
 		                                             : "Stands on a line of the QNT's divider, within the range of the ATN to its left.")
@@ -148,7 +155,7 @@ struct CV final : Cartridge, Probe {
 		const std::string says = std::string(left) + (*left && !right.empty() ? " " : "") + right;
 		// A Poly's channel, followed or set aside by hand: the double click
 		// that gives it back is said only while there is one to give back.
-		const bool plugged = cv.plugged();
+		const bool plugged = pluggedNow();
 		const bool offered = !plugged && offeredNow();
 		const bool following = offered && followingNow();
 		// The channel a Poly offers, counted from one, and whether my own
@@ -181,8 +188,7 @@ struct CV final : Cartridge, Probe {
 		                        : atn        ? ", held to the range of the ATN to its left."
 		                                     : ".") +
 		                       (overFeed ? CV_IN_FEED_BACK : plugged ? IN_KEEPS : "");
-		retipIn(this, IN_INPUT, {"Value", in.c_str()});
-		retipOut(this, CV_OUTPUT, {"Value"});
+		retipIn(this, IN_INPUT, stepInTip(stepInShown(), {"Value", in.c_str()}));
 	}
 
 	/** A whole copy of the mapping and slots, however busy the audio thread.
@@ -234,11 +240,13 @@ struct CV final : Cartridge, Probe {
 		       Cartridge::wantsTick();
 	}
 	bool everySample(const ProcessArgs& args) override {
-		// A cable plays its own line; the glide waits on what it played.
+		// The base first, which lends the jack to JUMP. A cable plays its own
+		// line; the glide waits on what it played.
+		const bool own = Cartridge::everySample(args);
 		const bool land = landing();
 		const bool glided =
 		    !cv.live() && !kept.owed() && valueGlide.step(params[VALUE_PARAM].getValue(), args.sampleRate, args.frame, land);
-		return Cartridge::everySample(args) || glided;
+		return own || glided;
 	}
 	float playedTravel(float travel) {
 		if (cv.live() || kept.owed()) {
@@ -266,6 +274,14 @@ struct CV final : Cartridge, Probe {
 	/** A cable or a Poly's feed let go leaves the fader where it held it
 	(`keepWhatTheCableLeft`). */
 	CableLeft kept;
+	/** The travel a cable, or what it left and the fader is owed, set at the
+	last wake, minus one where the fader played itself, and the param it
+	stood over then. A pulled cable leaves Rack's port the moment the hand
+	lets go, a frame or more before a wake writes what it left into the
+	param, so a screen reading the param there drew the setting under the
+	cable for that frame, a blink of the old fader (`FaderParam::takeView`). */
+	float cableTravelWork = -1.f, cableOverWork = 0.f;
+	std::atomic<float> cableTravelNow{-1.f}, cableOverNow{0.f};
 
 
 	// The window arriving is what the fader is read in.
@@ -279,6 +295,8 @@ struct CV final : Cartridge, Probe {
 		const float travel = value();
 		if (cv.live())
 			kept.liveTravel = travel;
+		cableTravelWork = cv.live() || kept.owed() ? travel : -1.f;
+		cableOverWork = params[VALUE_PARAM].getValue();
 		const float played = playedTravel(travel);
 		volts = slots.map(*map, played);
 		tellUse(at(sWindow), this, true, useTold); // my window slot's shaper: I read its window, cable or not
@@ -347,8 +365,10 @@ struct CV final : Cartridge, Probe {
 			return q >= 0 ? playColor(q) : color::WHITE;
 		return schemeColor(relaxed(groupColor), relaxed(inRGB), relaxed(bondedUi), outputs[CV_OUTPUT].isConnected());
 	}
+	int channelsMeant(int jack) override { return stepWidth(1); }
 	void publishJack() override {
-		outputs[CV_OUTPUT].setVoltage(sane(volts));
+		if (!stepJackWrites())
+			outputs[CV_OUTPUT].setVoltage(sane(volts));
 		const tree::Node* q = quantOf();
 		quantHueWork = q ? map->quantColor : -1;
 		Member* qm = q ? const_cast<Member*>(static_cast<const Member*>(q)) : nullptr;
@@ -369,6 +389,8 @@ struct CV final : Cartridge, Probe {
 		groupColor.store(quantHueWork >= 0 ? quantHueWork : colorRead, std::memory_order_relaxed);
 		feedRgbNow.store(feedSeen ? feedRgbWork : 0, std::memory_order_relaxed);
 		feedChannelNow.store(feedSeen ? feedAt : -1, std::memory_order_relaxed);
+		cableTravelNow.store(cableTravelWork, std::memory_order_relaxed);
+		cableOverNow.store(cableOverWork, std::memory_order_relaxed);
 	}
 	/** Lighting a note on the quantizer is a write into another node, which
 	is cleared at the top of every wake: so a CV that makes one is at every
@@ -445,11 +467,12 @@ struct CV final : Cartridge, Probe {
 		for (Member* n : gap)
 			tell(n, quantizer ? tree::TOLD_LANE_Q : tree::TOLD_LANE);
 	}
-	int channelsHeard(int input) const override { return 1; } // a fader is one value
-	/** A value taken: placed in the window, over what was there or added
-	to it, the shift after the quantizer counted back. */
+	int channelsHeard(int input) const override { return jumpHeard(1); } // a fader is one value
+	/** A value taken: the voltage the jack is to give, over what it gave or
+	added to it, placed as a cable into IN is (`value`), the shift after the
+	quantizer counted back. */
 	void take(int sub, const Taken& t) override {
-		writeTravel(travelOf((t.add ? unshifted(volts) : 0.f) + t.v[0]));
+		writeTravel(travelOf(unshifted((t.add ? volts : 0.f) + t.v[0])));
 	}
 	int bundle(float* v) override {
 		v[0] = volts;
@@ -480,7 +503,7 @@ struct CV final : Cartridge, Probe {
 	// feed, then the fader under it.
 	bool own() { return params[OWN_PARAM].getValue() > 0.5f; }
 	int setAsideParam() override { return OWN_PARAM; }
-	bool rolled(int param) override { return param != OWN_PARAM; } // a randomize moves the fader, never who sets it
+	bool rolled(int param) override { return param == VALUE_PARAM; } // a randomize moves the fader, never who sets it nor the jacks' variants
 	uint32_t feedRgbWork = 0;      // the cable's colour of the channel a Poly offers me (`feedSeen`)
 	std::atomic<uint32_t> feedRgbNow{0};
 	std::atomic<int> feedChannelNow{-1}; // the Poly's channel offered me, from nought, minus one for none
@@ -585,6 +608,11 @@ struct FaderParam : LevelParam {
 		// The jack's voltage with the shift after the quantizer counted back,
 		// as the engine places it: see `centre`.
 		v.x = v.locked ? lastSlots.travelOf(lastMap, Slots::unshift(lastMap, m->jackNow())) : (pq ? pq->getValue() : 0.5f);
+		// A cable just pulled, the wake not yet come to write what it left:
+		// the travel the engine still plays, while the param stands where it
+		// did then, so a hand moving it, or the write landing, draws the param.
+		if (!v.locked && m && pq && relaxed(m->cableTravelNow) >= 0.f && pq->getValue() == relaxed(m->cableOverNow))
+			v.x = relaxed(m->cableTravelNow);
 		v.pane = pane(); // the screen behind it all
 		// A divider's parts are cells as a pattern's notes are.
 		v.quantized = lastMap.scale.any() || lastMap.scale.divides();
@@ -789,7 +817,7 @@ struct FaderParam : LevelParam {
 	(`takeOver`). */
 	bool locked() override {
 		CV* m = getCV();
-		return m && m->cv.plugged();
+		return m && m->pluggedNow();
 	}
 
 	/** A value typed over a followed channel, which took me over: one
@@ -897,7 +925,7 @@ struct FaderParam : LevelParam {
 		reachDown = -fromCell;
 		reachUp = lastSlots.count - 1 - fromCell;
 		for (CV* c : touchingOf(getAncestorOfType<ModuleWidget>(), m)) {
-			if (c == m || c->cv.plugged())
+			if (c == m || c->pluggedNow())
 				continue;
 			// A CV following a Poly's channel is carried from what it
 			// shows, taken over in the stroke's undo as a sweep takes it.
@@ -1068,16 +1096,19 @@ void ValueQuantity::setDisplayValue(float v) {
 }
 
 struct CVPanel : Panel {
+	StepArrows outs;
+	uint64_t version() override { return outs.version(); }
 	void draw(const DrawArgs& args) override {
-		drawPlate(args, this, "CV", mm2px(SCREEN_Y), mm2px(SCREEN_H));
-		drawCaption(args.vg, CX, IN_CAP_Y, "IN", INK);
+		drawPlate(args, this, "CV", mm2px(SCREEN_Y), mm2px(SCREEN_H), outs.flash.word, outs.flash.weight());
+		drawCaption(args.vg, CX, IN_CAP_Y, outs.inWord(), INK);
 		drawOutBlock(args.vg, BLOCK_Y, BLOCK_H);
-		drawCaption(args.vg, CX, FOOT_CAP_Y, "OUT", PALE);
+		drawCaption(args.vg, CX, FOOT_CAP_Y, outs.word(), PALE);
 	}
 };
 
 struct CVWidget : MemberWidget {
 	CV* fader = nullptr;
+	CVPanel* plate = nullptr;
 	/** What gathers me (`gatheredBy`, GatherFace.hpp): a POLY's channel of
 	OUT counted from one, the count its row's value reads, or minus two
 	where my row is left out; minus one for a MIX, nought for none. */
@@ -1090,18 +1121,19 @@ struct CVWidget : MemberWidget {
 	/** What only the UI knows of my colour: the cable arriving and the bond. */
 	void step() override {
 		if (fader) {
-			fader->inRGB.store(cableColorIn(module, CV::IN_INPUT), std::memory_order_relaxed);
+			fader->inRGB.store(fader->pluggedNow() ? cableColorIn(module, CV::IN_INPUT) : 0u, std::memory_order_relaxed);
 			const std::vector<ModuleWidget*>* run = runOf(this);
 			fader->bondedUi.store(run && run->size() > 1, std::memory_order_relaxed);
 			fader->peersUi.store(touchingOf(this, fader).size() > 1, std::memory_order_relaxed);
 			fader->sweepUi.store(sharesRunOf(this, fader), std::memory_order_relaxed);
 			fader->gatheredUi.store(gatheredCode(), std::memory_order_relaxed);
 		}
+		plate->outs.step(this);
 		MemberWidget::step();
 	}
 	CVWidget(CV* module) {
 		fader = module;
-		CVPanel* panel = new CVPanel;
+		CVPanel* panel = plate = new CVPanel;
 		open(module, panel);
 
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, IN_Y)), module, CV::IN_INPUT));
@@ -1114,6 +1146,7 @@ struct CVWidget : MemberWidget {
 		screen->addChild(p);
 
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), module, CV::CV_OUTPUT));
+		plate->outs.add(this, module, Vec(CX, FOOT_Y), Vec(CX, IN_Y), "CV");
 	}
 };
 

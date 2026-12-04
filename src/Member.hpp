@@ -5,6 +5,7 @@
 #include "Tree.hpp"
 #include "Manifest.hpp"
 #include "Writer.hpp"
+#include "Layouts.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -64,21 +65,31 @@ struct JackWatch {
 	// replaced by plugging into that member.
 	bool fed = false;
 	float fedV = 0.f;
+	// Lent to another job, a step's JUMP (`Cartridge::hearJumps`): the cable
+	// is there and carries no value, so the jack reads as empty, no cable and
+	// no feed, and what it set is the hand's again. The engine's alone; a
+	// screen asks the member (`Cartridge::pluggedNow`).
+	bool lent = false;
 	void bind(Input& in) { port = &in; }
-	bool plugged() const { return port && port->isConnected(); }
-	bool live() const { return fed || plugged(); }
-	float get() const { return plugged() ? port->getVoltage() : fed ? fedV : 0.f; }
+	/** A cable in the jack, lent or not. */
+	bool cabled() const { return port && port->isConnected(); }
+	bool plugged() const { return !lent && cabled(); }
+	bool live() const { return !lent && (fed || cabled()); }
+	/** What the jack carries, a NaN or an infinity read as nought volts,
+	Rack's convention (`sane`): a CV's or a CRV's IN placed it at the top of
+	its travel, full scale from a broken module upstream. */
+	float get() const { return plugged() ? sane(port->getVoltage()) : live() ? fedV : 0.f; }
 	/** How many voices arrive: a cable's channels, one fed or empty. */
 	int voices() const { return plugged() ? std::max(port->getChannels(), 1) : 1; }
 	/** Voice `c`, a mono cable's one voice for every `c`, as Rack's own
 	polyphonic modules read a mono cable against a poly one, and nought past
 	the last voice of a polyphonic cable, where Rack keeps whatever a wider
-	cable last left. */
+	cable last left; sane as `get` is. */
 	float getVoice(int c) const {
 		if (!plugged())
-			return fed ? fedV : 0.f;
+			return live() ? fedV : 0.f;
 		const int n = port->getChannels();
-		return n <= 1 ? port->getVoltage(0) : c < n ? port->getVoltage(c) : 0.f;
+		return sane(n <= 1 ? port->getVoltage(0) : c < n ? port->getVoltage(c) : 0.f);
 	}
 	/** Returns whether anything changed, so the owner can ask for a wake. */
 	bool feed(float v) {
@@ -406,6 +417,15 @@ struct Member : Module, JackGlow, tree::Node {
 	`prepare` is a pure function of its settings keeps what it built until
 	this says otherwise, and clears it (the Qnt's scale). */
 	bool settingsMoved = true;
+	/** The same news as a count, for a module that keeps something of its
+	settings without clearing the flag another of its parts reads: bumped
+	wherever `settingsMoved` is set, so a value kept beside the count it was
+	taken at is known to stand while the count does (the Mix's glides). */
+	uint32_t settingsSerial = 1;
+	void settingsMove() {
+		settingsMoved = true;
+		settingsSerial++;
+	}
 	uint32_t knownEpoch = 0; // the topology this module last looked at
 	/** Something of mine the parse reads has changed in a way no param or
 	cable says (added, loaded, bypassed, a gatherer's IN): my rig reparses on
@@ -501,6 +521,64 @@ struct Member : Module, JackGlow, tree::Node {
 		tickJacks(this, args);
 	}
 	void dataFromJson(json_t* rootJ) override { oweParse(); }
+	/** A save of mine in an older layout with steps still to take
+	(Layouts.hpp), kept from the load until `upgradeOlderSave` takes them;
+	null otherwise. The UI thread's alone. */
+	json_t* olderSave = nullptr;
+	~Member() override { json_decref(olderSave); }
+	/** Whether a reader reads me as a member of its block, as the last wake
+	published it, -1 before the first: only a module whose save a step reads
+	by where it stands says (a TRG). */
+	virtual int memberOfBlock() { return 0; }
+	/** What a step may need that my save cannot hold: which of my inputs
+	have a cable, standing by my widget's first frame, and whether I stand
+	in a reader's block. */
+	layouts::Around around() {
+		layouts::Around a;
+		a.member = memberOfBlock();
+		for (int k = 0; k < (int)inputs.size() && k < 64; k++)
+			if (inputs[k].isConnected())
+				a.cabled |= uint64_t(1) << k;
+		return a;
+	}
+	/** The one runner of the steps an older save owes: once, on the UI
+	thread from my widget's step, on its first frame, when my cables stand
+	(and, for a step that asks, once a wake has said where I stand),
+	the save taken through my model's chain and its params and data read
+	back, as the rest of it was read at the load. The params are written on
+	the UI thread as a load writes them, part of the load and no step of
+	undo; the engine sets none of them, so the law that only the hand and
+	`postWrite` move a param holds, as a patch loading always has. The bump
+	of the layout is in the same stroke (`layouts::upgrade`) and the save is
+	let go, so no step runs twice, after an undo, a duplicate or a paste,
+	all of which carry today's layout. Headless Rack draws no widget and so
+	takes no step (notes/maintenance.md). */
+	void upgradeOlderSave() {
+		if (!olderSave)
+			return;
+		const layouts::Around a = around();
+		if (a.member < 0)
+			return; // not yet woken: where I stand is still unsaid
+		layouts::upgrade(layouts::owed(model->slug, olderSave), olderSave, a);
+		paramsFromJson(json_object_get(olderSave, "params"));
+		if (json_t* dJ = json_object_get(olderSave, "data"))
+			dataFromJson(dJ);
+		json_decref(olderSave);
+		olderSave = nullptr;
+	}
+	/** Saved with today's layout beside what Rack writes, a key of its own
+	at the top of my JSON, so my data and every comparison of it are as they
+	were, and a later layout knows what it reads. */
+	json_t* toJson() override {
+		json_t* rootJ = Module::toJson();
+		json_object_set_new(rootJ, "layout", json_integer(SAVE_LAYOUT));
+		return rootJ;
+	}
+	void fromJson(json_t* rootJ) override {
+		json_decref(olderSave);
+		olderSave = layouts::owed(model->slug, rootJ).empty() ? nullptr : json_deep_copy(rootJ);
+		Module::fromJson(rootJ);
+	}
 	/** Whether what I save beside my params is a setting, which a RIG with
 	no scenes compares against its rig file: a menu's choice is; a Crv's end as it was drawn, which
 	follows its neighbour, is not. */
@@ -520,9 +598,9 @@ struct Member : Module, JackGlow, tree::Node {
 	not the param standing under it, with `shown` the value the param would
 	have to be to show the same: a scene stores that, as the molecule plays
 	at the storing, and does not count it as
-	differing, since a recall cannot move a cable. None by default: only a
-	CV's fader stands under a cable. The UI's, from what the last wake
-	published. */
+	differing, since a recall cannot move a cable. None by default: a CV's
+	fader, a Trg's rings and a CRV's start stand under a cable. The UI's,
+	from what the last wake published. */
 	virtual bool heldByCable(int param, float& shown) { return false; }
 	// Rack's own reset is what puts every param back to its default, so it is
 	// not skipped. A module with state of its own resets it and calls this.
@@ -770,6 +848,11 @@ struct Member : Module, JackGlow, tree::Node {
 	a jack it never reads; it is also the cost of a sixteen-voice cable in a
 	mono jack. */
 	virtual int channelsHeard(int input) const { return PORT_MAX_CHANNELS; }
+	/** The watch table written again (`Host::buildWatch`), which is where
+	a cable arriving or leaving is first known to the rig: a member that
+	keeps which of its jacks are cabled takes it here, rather than asking
+	every jack at every wake (the Poly's rows). */
+	virtual void wired() {}
 	/** The shaper before this one in the window chain; a Seq answers with
 	the member under its playhead. */
 	virtual Member* windowChild() { return nullptr; }
@@ -961,6 +1044,7 @@ struct TrigCounter {
 	float was = 0.f;        // the last sample's volts, for where the edge fell between it and this one
 	double after = 0.0;     // the part of the last edge's frame after the crossing, nought to one
 	double fine = 0.0, fineBefore = 0.0; // `period` and `periodBefore` to that part of a frame
+	bool measured = false;  // the last edge closed a gap it measured, no reset in it
 
 	/** The time an edge stood at, in frames: its frame's end less the part
 	after it, so a time and a frame meet as a Clock's ticks do (`Count::after`). */
@@ -971,6 +1055,7 @@ struct TrigCounter {
 			lastFrame = -1;
 			period = 0;
 			fine = 0.0;
+			measured = false;
 			skipGap = false;
 			was = 0.f;
 			return false;
@@ -985,7 +1070,8 @@ struct TrigCounter {
 		const double part = v > before ? std::min(std::max((double)(v - TRIG_HIGH) / (double)(v - before), 0.0), 1.0) : 0.0;
 		periodBefore = period;
 		fineBefore = fine;
-		if (lastFrame >= 0 && !skipGap) {
+		measured = lastFrame >= 0 && !skipGap;
+		if (measured) {
 			period = frame - lastFrame;
 			fine = timeOf(frame, part) - timeOf(lastFrame, after);
 		}
@@ -1020,6 +1106,7 @@ struct TrigCounter {
 	void resetWith() {
 		period = periodBefore;
 		fine = fineBefore;
+		measured = false;
 		skipGap = false;
 	}
 };

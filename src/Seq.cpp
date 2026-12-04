@@ -29,11 +29,7 @@ struct StepQuantity : HintQuantity {
 			return 0.f;
 		return (float)(head->namedStep() + 1);
 	}
-	void setDisplayValue(float v) override {
-		const int n = head ? head->shownCount() : 0;
-		if (n > 1)
-			setValue(clamp(v - 1.f, 0.f, (float)(n - 1)));
-	}
+	void setDisplayValue(float v) override;
 };
 
 /** What moves the playhead, settled every scan: the nearest driver in the
@@ -135,12 +131,12 @@ inline const Gesture G_STEP_ONE = declare(On::Double, Mod::None, Rank::Known, "D
 /** The slew's place read as its time, in samples or milliseconds, "Off"
 before it where its switch is off, and a time typed in kept as typed
 (`Seq::slewLength`). */
-struct SlewQuantity : HintQuantity {
+struct SlewQuantity : HintQuantity, TypedSwitch {
 	std::string getDisplayValueString() override;
 	void setDisplayValueString(std::string s) override;
 };
 
-struct Seq : Member, Head, Probe, RateMode {
+struct Seq final : Member, Head, Probe, RateMode {
 	enum ParamId {
 		DIR_PARAM,          // forward, pendulum or reverse (`Dir`), the cell over the step screen's left
 		STEP_PARAM,          // the step the step screen picks, unclocked: a step number, nought the first, so adding a CV never moves it
@@ -158,6 +154,7 @@ struct Seq : Member, Head, Probe, RateMode {
 		BLEP_HZ_PARAM,      // under a Clock in hertz, BLEP's diode there, on by default
 		OVER_PARAM,         // outside hertz, the jack worked out four times over: the diode on the right under OUT, the same
 		OVER_HZ_PARAM,      // under a Clock in hertz, Oversampling's diode there, on by default
+		PULSE_PARAM,        // what the pulse jack over OUT sends, EOC, STEP or TIE (`PulseJack`), the arrows round it
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -186,6 +183,20 @@ struct Seq : Member, Head, Probe, RateMode {
 	again. PLAY: none of
 	them. */
 	enum Mode { MODE_PLAY, MODE_PREVIEW, MODE_HALT, MODE_ONCE, MODES };
+	/** What the pulse jack over OUT sends, the user's choice by the arrows
+	round it, never the patch's: EOC, a pulse as each cycle begins, the first
+	included; STEP, a pulse on every step the playhead lands on, a step a
+	turn of PHASE moves it to among them; TIE, the same but only where OUT's
+	voltage changes from the step before, so a repeated note is tied, a
+	legato gate's pulse. */
+	enum PulseJack { PULSE_EOC, PULSE_STEP, PULSE_TIE, PULSE_JACKS };
+	static const char* pulseWord(int v) {
+		static const char* const words[PULSE_JACKS] = {"EOC", "STEP", "TIE"};
+		return words[clamp(v, 0, PULSE_JACKS - 1)];
+	}
+	static_assert(PULSE_PARAM == 13 && PULSE_STEP == 1 && PHASE_INPUT == 4 && PULSE_EOC == 0,
+	              "Layouts.hpp's SEQ steps name these ids");
+	PulseJack pulseJack() { return (PulseJack)clamp((int)params[PULSE_PARAM].getValue(), 0, PULSE_JACKS - 1); }
 
 	int count = 0;
 	int pos = 0;
@@ -196,6 +207,7 @@ struct Seq : Member, Head, Probe, RateMode {
 	int gateMask = -1; // walking a block of Trgs: the rings under the playhead, one bit a channel, -1 for none
 	bool gateWide = false; // and whether they are the rings of one Trg, across
 	int gateRings = GATE_CHANNELS; // and how many rings that Trg has
+	bool gateHeld = false; // and whether the block's leftmost holds them as gates rather than firing them (`pulsesSteps`)
 	int firedMask = 0;      // the rings lit as the step landed: the channels pulsing
 	int64_t firedUntil = -1; // and until when
 	// The last sample a step of mine fired, re-aimed landings aside, the one
@@ -324,6 +336,7 @@ wake every sample. Plain fields, the engine's. */
 	std::atomic<bool> overQntNow{false}; // walking Qnts: the IN jack is QNT IN
 	std::atomic<bool> outPoly{false}; // POLY under the jack, not OUT
 	std::atomic<bool> gatesNow{false}; // walking Trgs, for the switch
+	std::atomic<bool> heldNow{false}; // and their block holding its lit steps as gates (`gateHeld`), for OUT's name
 	std::atomic<bool> overCVNow{false}; // walking CVs, Atns or Qnts: the blocks PREVIEW means something over
 	std::atomic<bool> aloneNow{false}; // nothing to walk: an arpeggiator, its own clock jack
 	std::atomic<bool> polyArpNow{false}; // alone, its steps the channels of the Poly to its left
@@ -589,6 +602,13 @@ wake every sample. Plain fields, the engine's. */
 	int64_t shownPlace = 0, walkPlace = 0;
 	int soundedPos = 0; // the step the jack last sounded, which it plays on while armed
 	int64_t soundedPlace = 0; // and its place, for the way a curve is played on it
+	// And the member that step stood in, and the step within it, so the
+	// block reshaped under an armed jack keeps it on that member as the walk
+	// keeps its own (`keepMember`); looked up only when the step or the block
+	// has moved, as the walk's is.
+	Cartridge* soundedMember = nullptr;
+	int soundedWithin = 0, soundedLookedPos = -1, soundedLookedCount = -1;
+	uint32_t soundedLookedSerial = UINT32_MAX;
 	int64_t heardPlace = 0;   // the turned place the jack sounded at the last wake, under a phase
 	// PHASE as the readers hear it, the jack's volts on time, as the walk's
 	// landing is.
@@ -603,7 +623,30 @@ wake every sample. Plain fields, the engine's. */
 	bool resetByHand = false; // and the reset was the double click, not the jack
 	int jumpAsked = -1;
 	bool synced = false;
-	Pulse trig; // the STEP jack's pulse, a step begun or EOC
+	Pulse trig; // the pulse jack's pulse, as its variant says (`PulseJack`)
+	/** TIE's memory: what OUT sounded as each step landed, so a landing on
+	the voltages of the step before it sends no pulse. A landing re-aimed
+	inside its window is held against the landing before the one it
+	re-aims, as if that one had never been. Kept on every landing whatever
+	the variant, so turning to TIE mid-run knows the step before. */
+	struct Tie {
+		float at[PORT_MAX_CHANNELS] = {}, before[PORT_MAX_CHANNELS] = {};
+		int n = 0, nBefore = 0; // channels, nought for nothing landed yet
+		uint32_t began = 0;
+		/** Landing `b` sounds the `k` voltages of `v`: whether they differ
+		from the step before. */
+		bool moved(const float* v, int k, uint32_t b, bool reaimed) {
+			if (!(reaimed && b == began)) {
+				std::copy(at, at + n, before);
+				nBefore = n;
+			}
+			const bool same = k == nBefore && std::equal(v, v + k, before);
+			std::copy(v, v + k, at);
+			n = k;
+			began = b;
+			return !same;
+		}
+	} tie;
 	JackWatch in; // the IN jack, read every sample so an audio-rate signal gets through
 	dsp::SchmittTrigger rst;
 	Drive drive = DRIVE_SCREEN; // what moves the playhead, settled every scan
@@ -630,6 +673,7 @@ wake every sample. Plain fields, the engine's. */
 	// Trg), so the walk stays on it when members come or go or a Trg's rings
 	// change; for a Seq on its own memory, no member and the step itself.
 	int lastWalkPos = 0, lastCount = 0;
+	int lastPick = -1; // undriven, the step number picked at the last wake
 	Cartridge* walkMember = nullptr;
 	int walkWithin = 0;
 	uint32_t chainSerial = 0; // a parse, which may have changed the block
@@ -670,11 +714,13 @@ wake every sample. Plain fields, the engine's. */
 	/** Driven by the rig's count: a click on the lower screen restarts. */
 	bool slavedShown() { return shownDrive() == DRIVE_TIME; }
 	/** A cable in PHASE: the sequence is turned under the playhead, so the
-	step screen carries the bar that says how far and the pulse jack is STEP
-	rather than the end of the cycle. */
+	step screen carries the bar that says how far. */
 	bool phasedShown() { return relaxed(shownPhased); }
 	/** Walking Trgs a step each: the jack at the foot fires on each lit ring. */
 	bool triggersShown() { return relaxed(gatesNow) && params[ACROSS_PARAM].getValue() <= 0.5f; }
+	/** Walking Trgs whose block holds its lit steps as gates, the mode its
+	leftmost Trg shows (`Trg::pulseMode`): the jack is GATE, not TRIG. */
+	bool heldShown() { return relaxed(heldNow); }
 	/** Nothing drives it: the lower screen picks the step. */
 	bool picksShown() { return shownDrive() == DRIVE_SCREEN; }
 	/** The rate moving nothing: no clock drives the walk, nothing reaching
@@ -814,7 +860,8 @@ wake every sample. Plain fields, the engine's. */
 		// CLK said out, and nothing more: a clock input needs no lesson.
 		configInput(CLOCK_INPUT, "External clock");
 		retipIn(this, CLOCK_INPUT, {"External clock", ""});
-		configOutput(STEP_OUTPUT, "Step");
+		configSwitch(PULSE_PARAM, 0.f, PULSE_JACKS - 1, PULSE_EOC, "Pulse jack", {"EOC", "STEP", "TIE"});
+		configOutput(STEP_OUTPUT, "End of cycle");
 		configOutput(CV_OUTPUT, "Sequence");
 	}
 
@@ -1008,21 +1055,26 @@ wake every sample. Plain fields, the engine's. */
 	/** The two jacks below: the pulse jack and OUT. */
 	void retipOuts(bool alone, bool gates, bool poly) {
 		const bool across = gates && params[ACROSS_PARAM].getValue() > 0.5f;
-		// The pulse jack: STEP under PHASE, else EOC, which fires as a cycle
-		// begins, the first included (`startOne`), the surprise in its name;
-		// a
-		// trigger's length goes unsaid.
-		if (phasedShown())
+		// The pulse jack, as its variant says (`PulseJack`): EOC fires as a
+		// cycle begins, the first included (`startOne`), the surprise in its
+		// name; a trigger's length goes unsaid.
+		const PulseJack pj = pulseJack();
+		if (pj == PULSE_STEP)
 			retipOut(this, STEP_OUTPUT, {"Step", "Triggers each time the step changes."});
+		else if (pj == PULSE_TIE)
+			retipOut(this, STEP_OUTPUT, {"Tie", "Triggers each time the step changes to another voltage, so a repeated note is tied."});
 		else
 			retipOut(this, STEP_OUTPUT, {"End of cycle", "Named by convention: it fires as each cycle begins, the first one included."});
-		// Named as the caption under it reads (`SeqPanel`), TRIG, POLY or
-		// OUT, and said by what it carries, with no unit.
-		const char* outName = triggersShown() ? "Trigger" : poly ? "Poly" : "Sequence";
+		// Named as the caption under it reads (`SeqPanel`), TRIG or GATE,
+		// POLY or OUT, and said by what it carries, with no unit.
+		const bool held = heldShown();
+		const char* outName = triggersShown() ? held ? "Gate" : "Trigger" : poly ? "Poly" : "Sequence";
 		if (across)
-			retipOut(this, CV_OUTPUT, {outName, "Fires the lit triggers of the step under the playhead, each on its own channel."});
+			retipOut(this, CV_OUTPUT, {outName, held ? "High on each lit trigger's channel while the playhead stands on its step."
+			                                         : "Fires the lit triggers of the step under the playhead, each on its own channel."});
 		else if (gates)
-			retipOut(this, CV_OUTPUT, {outName, "Fires as the playhead lands on a lit step."});
+			retipOut(this, CV_OUTPUT, {outName, held ? "High while the playhead stands on a lit step, lit steps side by side one gate."
+			                                         : "Fires as the playhead lands on a lit step."});
 		else if (poly)
 			retipOut(this, CV_OUTPUT, {outName, "The step's lit keys as a chord, each on its own channel."});
 		// Over Atns, what each gives (`AtnCarry`): a block carrying nothing
@@ -1072,10 +1124,12 @@ wake every sample. Plain fields, the engine's. */
 	int onceDark() { return relaxed(onceShown) >> 16; }
 	int onceCycle() { return relaxed(onceShown) & 0xffff; }
 	int onceOut() override { return onceDark(); }
-	/** A member held under the mouse is heard: PREVIEW, and ONCE. Never
-	HALT, whose step is the step screen's alone, so a hand editing a member
-	neither sounds it nor moves the step. */
-	bool preview() { return mode() != MODE_PLAY && mode() != MODE_HALT; }
+	/** A member held under the mouse is heard: PREVIEW alone. Never HALT,
+	whose step is the step screen's alone, so a hand editing a member
+	neither sounds it nor moves the step; nor ONCE, whose pass is the walk's,
+	a member edited while it plays or stands spent sounding nothing of its
+	own. */
+	bool preview() { return mode() == MODE_PREVIEW; }
 	/** The kind of the block I walk, its first member's kind bit
 	(`tree::KIND_BITS`); walking nothing, none. */
 	uint32_t walked() const { return chain.empty() ? 0 : chain[0]->traits & tree::KIND_BITS; }
@@ -1092,7 +1146,7 @@ wake every sample. Plain fields, the engine's. */
 	PHASE, the ramp itself (`rampsFine`). Everything else a Seq watches is a
 	jack, a param or a click, and the rig sees all three without being told. */
 	bool wantsTick() override {
-		return trig.until >= 0 || firedUntil >= 0 || nextDue >= 0 || rampsFine || blepTail > 0 || slewLeft > 0 ||
+		return trig.until >= 0 || firedUntil >= 0 || nextDue >= 0 || lateAt >= 0 || rampsFine || blepTail > 0 || slewLeft > 0 ||
 		       inputs[PHASE_INPUT].isConnected() || rateTurnOn;
 	}
 	/** The reset in is a trigger, so it is watched every sample, and so are
@@ -1144,7 +1198,7 @@ wake every sample. Plain fields, the engine's. */
 		// The writer moving by itself: a ramp entering a step is a step, a
 		// wake for everybody; the ramp between, every sample, only for a
 		// reader that plays it.
-		if (nextDue >= 0 && args.frame >= nextDue)
+		if ((nextDue >= 0 && args.frame >= nextDue) || (lateAt >= 0 && args.frame >= lateAt))
 			wake = true;
 		else if (!wake && (rampsFine || blepTail > 0 || slewLeft > 0)) {
 			fineTick = true;
@@ -1248,6 +1302,7 @@ wake every sample. Plain fields, the engine's. */
 		overQntNow.store(overQntWork, std::memory_order_relaxed);
 		overCVNow.store(overCVWork, std::memory_order_relaxed);
 		gatesNow.store(gatesWork, std::memory_order_relaxed);
+		heldNow.store(gatesWork && gateHeld, std::memory_order_relaxed);
 		outPoly.store(outPolyWork, std::memory_order_relaxed);
 		hertzNow.store(hertzWas, std::memory_order_relaxed);
 		stoodOn.store(stoodWork, std::memory_order_relaxed);
@@ -1274,6 +1329,10 @@ wake every sample. Plain fields, the engine's. */
 			if (lane < 0)
 				lane = l;
 		}
+		for (Cartridge* c : chain)
+			c->walkedBy(this, lane);
+		if (!chain.empty())
+			chain[0]->leads();
 		// What I walk decides what I am to my right: a shaper where the
 		// members are, the window of the member under the playhead handed on,
 		// and nothing else.
@@ -1460,6 +1519,9 @@ wake every sample. Plain fields, the engine's. */
 		bool curves = false, overAtn = false, overQnt = false; // the block is CRVs, Atns, Qnts
 		bool fade = false;    // over Atns, Fade chosen: OUT crossfades from one to the next (`fadeOn`)
 		bool holding = false; // the mouse down on the step screen, driven, taken once a wake
+		bool reshaped = false; // the block's length changed since the last wake
+		bool repicked = false; // undriven, the step number picked moved since the last wake
+		bool driverWent = false; // undriven from this wake, the step stood on kept, no reset or jump with it
 		int holdPos = 0;      // and the step under it
 		int64_t place = 0;   // the walk's own place, a whole one, before a PHASE turn
 		double wAlong = 0.0; // and how far through it the writer stands, nought up to just below one
@@ -1606,7 +1668,7 @@ wake every sample. Plain fields, the engine's. */
 		if (reshapedTo >= 0 && lastDrive == DRIVE_TIME)
 			keepMember(w, f, reshapedTo, reshapedPre, wasCount);
 		if (dir != lastDir && woke && lastDrive == DRIVE_TIME)
-			keepTurned(f);
+			keepTurned(f, w.once);
 		armOnce(w, f);
 		hearPulses(w, args, a);
 		pickStep(w, f, a);
@@ -1619,7 +1681,8 @@ wake every sample. Plain fields, the engine's. */
 		bool reset = false;     // a reset of any kind, a Sync among them
 		bool hardSync = false;  // my own reset under a Clock in hertz
 		bool handReset = false; // the reset was a hand's on the step screen
-		int jumpTo = -1;        // a step let go after a drag
+		int jumpTo = -1;        // a step let go after a drag, or a step's JUMP
+		bool jumped = false;    // and it was a JUMP, the patch performing
 	};
 	Asks takeAsks() {
 		Asks a;
@@ -1637,7 +1700,29 @@ wake every sample. Plain fields, the engine's. */
 		resetByHand = false;
 		a.jumpTo = jumpAsked;
 		jumpAsked = -1;
+		// Taken whatever else was asked, so a jump met by a hand's never
+		// waits on to a later walk.
+		const int heard = jumpHeard();
+		if (a.jumpTo < 0) {
+			a.jumpTo = heard;
+			a.jumped = heard >= 0;
+		}
 		return a;
+	}
+	/** A step of my block in JUMP whose IN rose for my playhead since my
+	last whole walk (`Cartridge::takeJump`, which marked this wake whole):
+	the step, the first of them from the left, or -1, every one taken. The
+	anchor goes there, as a step let go after a drag sends it, so a cable
+	in PHASE turns the sequence from it as from any. */
+	int jumpHeard() {
+		int to = -1;
+		if (!jumpOwed)
+			return to;
+		jumpOwed = false;
+		for (Cartridge* c : chain)
+			if (c->jumpWaiting && c->takeJump(this) && to < 0)
+				to = block.stepOf(c, 0, count);
+		return to;
 	}
 
 	/** Undriven, the step is POS, and every move the wake makes on
@@ -1653,16 +1738,18 @@ wake every sample. Plain fields, the engine's. */
 		w.armed = false;
 		if (keptStep >= 0 && params[STEP_PARAM].getValue() != keptFrom)
 			keptStep = -1; // the write has landed, or a hand was first
+		w.driverWent = lastDrive == DRIVE_TIME && woke && !a.reset && a.jumpTo < 0;
 		if (lastDrive == DRIVE_TIME && woke)
 			keepStep(basePos, "keep the step", false);
 		if (a.reset)
 			keepStep(0, "restart", !a.handReset);
 		else if (a.jumpTo >= 0)
-			keepStep(a.jumpTo, "jump to step", false);
+			keepStep(a.jumpTo, "jump to step", a.jumped);
 		// The step picked, an integer at its source; past the block's end it stands on the last step.
-		w.place = placeOf(
-		    clamp(keptStep >= 0 ? keptStep : wholeOf(params[STEP_PARAM].getValue()), 0, std::max(count - 1, 0)),
-		    count, dir);
+		const int pick = keptStep >= 0 ? keptStep : wholeOf(params[STEP_PARAM].getValue());
+		w.place = placeOf(clamp(pick, 0, std::max(count - 1, 0)), count, dir);
+		w.repicked = pick != lastPick;
+		lastPick = pick;
 		w.wAlong = w.wOwnAlong = 0.0;
 	}
 
@@ -1701,29 +1788,84 @@ wake every sample. Plain fields, the engine's. */
 		const bool bound = wr.landing(f) && preFor == wr.openFrame && reshapedPre >= 0;
 		const int64_t L = bound ? prePlace : walkPlace;
 		const int64_t to = placeOf(bound ? reshapedPre : reshapedTo, count, lastDir, goingDown(L, std::max(wasCount, 1), lastDir));
-		const int64_t at = L + to - wrapPlace(L, cycleOf(count, lastDir));
+		// In ONCE the pass is the places from nought to the stop, so the
+		// member's step is its place in the pass while the pass goes on
+		// (`keepTurned`): kept a cycle on, a block pulled shorter stood the
+		// walk past the stop, spent it there and struck STEP on the member it
+		// stood on. A pass spent stays spent where the cycle puts it
+		// (`Writer::stopAt`).
+		const bool inPass = w.once && (bound || !wr.spent); // a landing bound is never from a spent walk (`landing`)
+		const int64_t at = (inPass ? 0 : L - wrapPlace(L, cycleOf(count, lastDir))) + to;
 		if (bound)
-			wr.keepPulse(at, f);
-		else
-			wr.relocate(at, Writer::KEEP, f);
+			wr.keepPulse(at, f, w.once ? cycle : Walk::NO_STOP);
+		else {
+			// The member is the one the last wake stood on, and what the ramp
+			// has carried the walk since, on this very sample at xN, is kept
+			// on top: read as the place now, the step just made was undone
+			// and the walk struck its member again a step behind.
+			wr.relocate(at + wr.at(f).step - L, Writer::KEEP, f);
+			// The walk's own place the last wake had moves with it, so
+			// under a turn the walk carried nothing (`landedOf`).
+			lastFromStep += at - L;
+		}
 		w.rebound = bound;
 		guarding = false; // the steps struck were in the old length
+	}
+
+	/** The step the jack last sounded, which it plays on while armed, kept
+	on its member as the block reshapes, as the walk is (`keepMember`): a
+	member bonded on to its left left it on the step's old number, another
+	member's, so it sounded a step it never stood on. Where its member is
+	gone it keeps its number, wrapped into the new length. */
+	void keepSounded(int wasCount) {
+		const int s = block.stepOf(soundedMember, soundedWithin, count);
+		const int to = s >= 0 ? s : (int)wrapPlace(soundedPos, count);
+		const int64_t L = soundedPlace;
+		soundedPlace = L + placeOf(to, count, lastDir, goingDown(L, std::max(wasCount, 1), lastDir)) -
+		               wrapPlace(L, cycleOf(count, lastDir));
+		soundedPos = to;
+		// The turned place the last wake heard is the one the jack sounded
+		// wherever it was not armed and silent, always under a turn: it keeps
+		// that member too, so the step numbers moving with the count are no
+		// move of the playhead, no landing, and no strike (`landedOf`).
+		if (heardPlace == L)
+			heardPlace = soundedPlace;
 	}
 
 	/** A change of direction turns where the Seq stands: the step it is
 	on is kept, the step in progress keeps its time, and the next one
 	is the new direction's. Into a pendulum it goes on the way it was
 	going. Inside the window after a pulse it is that pulse's: the step
-	it landed from is turned, and the landing made again from there. */
-	void keepTurned(int64_t f) {
+	it landed from is turned, and the landing made again from there. In
+	ONCE the pass is the places from nought to the stop, so the step is
+	kept inside it and the pass goes on from there in the new direction:
+	kept a cycle on, a pendulum on its way back stood past a forward
+	cycle's end and the turn spent the pass. */
+	void keepTurned(int64_t f, bool once) {
 		const bool bound = wr.landing(f);
+		// A place on its step, read in the new direction.
+		auto turnedOn = [&](int64_t k) {
+			const int on = stepAt(k, count, lastDir);
+			const int64_t to = placeOf(on, count, dir, goingDown(k, count, lastDir));
+			return (once ? 0 : k - wrapPlace(k, cycle)) + to;
+		};
 		const int64_t k = bound ? wr.preStood() : wr.at(f).step;
-		const int on = stepAt(k, count, lastDir);
-		const int64_t to = placeOf(on, count, dir, goingDown(k, count, lastDir));
+		const int64_t at = turnedOn(k);
 		if (bound)
-			wr.keepPulse(k + to - wrapPlace(k, cycle), f);
-		else
-			wr.relocate(k + to - wrapPlace(k, cycle), Writer::KEEP, f);
+			wr.keepPulse(at, f, once ? cycle : Walk::NO_STOP);
+		else {
+			wr.relocate(at, Writer::KEEP, f);
+			// The walk's own place the last wake had moves with it, as
+			// under a reshape (`keepMember`), so the turn carries the walk
+			// nowhere; and the place the jack sounded keeps its step, read
+			// in the new direction, so a turn that leaves the playhead on
+			// its step is no landing (`landedOf`). Left in the old
+			// direction's places they read as a move, which the strike
+			// filter alone kept quiet, and not where a reshape on the same
+			// wake had started it afresh.
+			lastFromStep += at - k;
+			heardPlace = turnedOn(heardPlace);
+		}
 	}
 
 	/** ONCE taken up arms the walk on step one, dark until the next pulse
@@ -2197,9 +2339,13 @@ wake every sample. Plain fields, the engine's. */
 		// The place the edges were read from, turned or not, so a turn
 		// beginning reads its first frame from where the walk stood: a wake
 		// for the ramp alone (`fineAgain`) leaves the turned place as the
-		// last whole wake's.
-		blepPlace = turned ? w.tPlace : w.place;
-		blepTAlong = turned ? w.tAlong : w.wAlong;
+		// last whole wake's. Asked of the turn itself and not of `turned`,
+		// which is also false on a start under a turn: a start that leaves
+		// the turn standing where it was kept the writer's place here, and
+		// the next whole wake read the turn from it as a whole crossed, a
+		// CRV's wrap of twenty volts rung out on a jack that never moved.
+		blepPlace = w.turning ? w.tPlace : w.place;
+		blepTAlong = w.turning ? w.tAlong : w.wAlong;
 		blepTail = tail;
 		blepSubOk = subs;
 		blepSubPlace = w.subPlace[3];
@@ -2403,15 +2549,27 @@ wake every sample. Plain fields, the engine's. */
 		gatesBegan = w.began;
 	}
 	/** The gates on the jack, a channel a ring across one Trg, else one:
-	high while a fired gate stands. No slew and no edge to band-limit. */
+	high while a fired gate stands, or, the block's leftmost holding them
+	(`gateHeld`), high while a lit step stands, so lit steps side by side
+	are one gate and a ring lit or put out under the playhead is heard at
+	once. No slew and no edge to band-limit. */
 	void writeGates(bool landed, const ThisWake& w, const ProcessArgs& args) {
-		fireGates(landed, w, args);
-		const bool high = args.frame < firedUntil;
+		int on = 0;
+		if (gateHeld) {
+			firedUntil = -1;
+			if (heldBack)
+				return; // the jack as it stood, the cable's pattern heard next sample
+			on = gateMask;
+		}
+		else {
+			fireGates(landed, w, args);
+			on = args.frame < firedUntil ? firedMask : 0;
+		}
 		const int channels = gateWide ? std::max(gateRings, 1) : 1;
 		outputs[CV_OUTPUT].setChannels(channels);
 		jackWidth = channels;
 		for (int c = 0; c < channels; c++)
-			outputs[CV_OUTPUT].setVoltage(high && (firedMask >> c) & 1 ? TRIG_VOLTS : 0.f, c);
+			outputs[CV_OUTPUT].setVoltage((on >> c) & 1 ? TRIG_VOLTS : 0.f, c);
 		slewStops();
 		bandLimit(nullptr, 0, w, args.frame);
 		outPolyWork = gateWide;
@@ -2621,9 +2779,11 @@ wake every sample. Plain fields, the engine's. */
 		// An unchanged length is no reshape: a parse that changed nothing
 		// under the walk, a Seq back from bypass, leaves the landing and the
 		// ramp alone, so a bypassed Seq never comes back behind.
-		if (woke && count != lastCount) {
+		w.reshaped = woke && count != lastCount;
+		if (w.reshaped) {
 			const int s = block.stepOf(walkMember, walkWithin, count);
 			reshapedTo = s >= 0 ? s : (int)wrapPlace(lastWalkPos, count);
+			keepSounded(wasCount);
 			if (preFor >= 0) {
 				const int sp = block.stepOf(preMember, preWithin, count);
 				reshapedPre = sp >= 0 ? sp : (int)wrapPlace(stepAt(prePlace, std::max(wasCount, 1), lastDir), count);
@@ -3076,6 +3236,11 @@ wake every sample. Plain fields, the engine's. */
 		if (w.silent && alongBack(soundedPlace, count, dir))
 			p.along = 1.f - p.along;
 		soundedPos = w.sounding;
+		if (soundedPos != soundedLookedPos || chainSerial != soundedLookedSerial || count != soundedLookedCount)
+			block.memberAt(soundedPos, soundedMember, soundedWithin);
+		soundedLookedPos = soundedPos;
+		soundedLookedSerial = chainSerial;
+		soundedLookedCount = count;
 		// The turned place the jack sounds, whole and through, for the
 		// edges under a turn (`bandLimit`).
 		w.tPlace = p.sounded;
@@ -3126,7 +3291,16 @@ wake every sample. Plain fields, the engine's. */
 		if (!woke)
 			p.landed = true;
 		else if (drive == DRIVE_SCREEN)
-			p.landed = p.tick != shownPlace || drive != lastDrive;
+			// A driver going is no landing: the step stood on is kept, so
+			// nothing arrived, and on step one it would read as a round
+			// and give EOC. Its place is the first cycle's, the walk's was
+			// counted on through every round, so the two places differ
+			// though the step does not: the going itself says it. Nor is a
+			// block reshaped under the step picked: its number is kept, and
+			// where the place under it moves with the count (a step past
+			// the end stands on whichever is last), a REC take or STEP
+			// there would be a landing no hand or jack made.
+			p.landed = !w.driverWent && p.tick != shownPlace && (w.repicked || !w.reshaped);
 		else if (w.halt)
 			// A hand's move, or the turn moving the held step to another: in
 			// HALT the walk travels nowhere and the phase is the drive, so
@@ -3208,10 +3382,14 @@ wake every sample. Plain fields, the engine's. */
 				// landing in this same step reads as recent. Its along where
 				// it stands, a wake after a start, silenced the next landing
 				// on a one-step block, less than a step on from that along
-				// though a whole step on from the start's strike.
+				// though a whole step on from the start's strike. Where the
+				// walk carried the place on this very wake, the step stood
+				// on was the step of travel before: a block reshaped on the
+				// sample a pulse lands took that landing, onto a one-step
+				// block's one step, for the step already struck.
 				strikeGen++;
 				guarding = true;
-				struck[stepAt(heardPlace, count, dir)] = {walk, 0.0, strikeGen};
+				struck[stepAt(heardPlace, count, dir)] = {walk - (uint32_t)std::max<int64_t>(p.carried, 0), 0.0, strikeGen};
 			}
 			Struck& s = struck[pos];
 			// A serial that went back reads as no recent strike.
@@ -3281,6 +3459,48 @@ wake every sample. Plain fields, the engine's. */
 	wake reads stand as they did; anything else, or a writer that has moved
 	past what a fine wake can move, is a whole wake. A whole wake every
 	sample is dear where several Seqs play a block of CRVs through. */
+	/** A landing on a Trg whose steps a cable sets (`stepsCabled`) is
+	decided a sample late. The cable may come from a Seq landing on the same
+	tick, another Seq's gates setting my pattern, and Rack's cables carry a
+	sample late, so on the landing's own sample the Trg still shows the
+	pattern that Seq has left: decided there, the old pattern's first hit
+	fired and the new one's was lost. So the hit, the rings' own jacks and
+	the pulse jack wait for the next sample, the cable's, and the gates'
+	jack stands as it was for the one between (`heldBack`): 21 µs behind
+	the rest of the rig, and exactly the pattern the Trg shows. The
+	landing's own say on the pulse jack, the cycle come round and the start,
+	waits with it, so EOC and TIE fire over such a Trg as over any block. A
+	landing on that next sample, re-aimed or new, is decided in its place. */
+	int64_t lateAt = -1;
+	bool lateReaimed = false, lateStart = false, lateRound = false, lateStartOne = false, heldBack = false;
+	void decideLate(ThisWake& w, const ProcessArgs& args) {
+		heldBack = false;
+		if (w.fires && w.gates) {
+			int within;
+			Cartridge* c = block.memberOrLast(w.sounding, within);
+			if (c && c->stepsCabled()) {
+				lateAt = args.frame + 1;
+				lateReaimed = w.reaimed;
+				lateStart = w.start;
+				lateRound = w.roundCame;
+				lateStartOne = w.startOne;
+				w.fires = false;
+				heldBack = true;
+				return;
+			}
+		}
+		if (lateAt >= 0 && args.frame >= lateAt) {
+			if (!w.fires && args.frame == lateAt) {
+				w.fires = true;
+				w.reaimed = lateReaimed;
+				w.start = lateStart;
+				w.roundCame = lateRound;
+				w.startOne = lateStartOne;
+			}
+			lateAt = -1;
+		}
+	}
+
 	ThisWake fineWas;
 	bool fineReady = false;
 	float fineParams[6] = {};
@@ -3311,7 +3531,7 @@ wake every sample. Plain fields, the engine's. */
 		wakeParams(fineParams);
 	}
 	bool fineAgain(ThisWake& w, const ProcessArgs& args) {
-		if (!fineWake || !fineReady || relaxed(holding))
+		if (!fineWake || !fineReady || relaxed(holding) || lateAt >= 0)
 			return false;
 		float p[6];
 		wakeParams(p);
@@ -3352,6 +3572,7 @@ wake every sample. Plain fields, the engine's. */
 			place(w);
 			keepForFine(w);
 		}
+		decideLate(w, args);
 		const Sound& snd = soundStep(w, args);
 		const bool gates = w.gates, overCV = w.overCV, phased = w.phased, fires = w.fires;
 		winOut.take(snd.window());
@@ -3362,24 +3583,23 @@ wake every sample. Plain fields, the engine's. */
 		writeJack(snd, fires, w, args);
 		// A Seq whose jack is gliding is fine while it glides, so a wake
 		// asked for the glide alone runs it and its cluster (`fineGroup`),
-		// and is not once it has landed.
-		setFine(fineWork || slewLeft > 0);
+		// and is not once it has landed; and so is one whose BLEP is still
+		// ringing out, a HALTed Seq's among them. Whatever asks a fine tick
+		// (`everySample`) must be fine: a Seq outside the group is run on
+		// such a wake as a lone writer, and where another Seq walks its
+		// block the clear took that one's lanes, and that one sat the wake
+		// out and never wrote them again.
+		setFine(fineWork || slewLeft > 0 || blepTail > 0);
 		gatesWork = gates;
 		// CVs and Atns both preview: a lane held on an Atn the playhead is
 		// not on is heard at once, as a fader held on a CV is.
 		overCVWork = overCV;
 		overAtnWork = w.overAtn;
 		overQntWork = w.overQnt;
-		// The pulse jack is EOC: one pulse as the sequence comes round to its
-		// first step again, which is what a sequencer's neighbours want to
-		// hear and the one thing nothing else on the rig says. A pulse a step
-		// is not, since the count that moves the playhead is already there to
-		// be counted. The exception is a cable in PHASE: a turn moves
-		// the step without the count moving, so nothing else on the rig knows
-		// a step has landed, and there alone the jack is STEP.
-		// A landing re-aimed inside its window fires the jack only where its
-		// pulse had not: an EOC already sent stays the one.
-		if (fires && (phased || (w.roundCame && !w.start) || w.startOne) && !(w.reaimed && trigFired && trigBegan == w.began)) {
+		// The pulse jack, as its variant says (`pulses`). A landing re-aimed
+		// inside its window fires the jack only where its pulse had not: a
+		// pulse already sent stays the one.
+		if (fires && pulses(w, snd) && !(w.reaimed && trigFired && trigBegan == w.began)) {
 			trig.fire(outputs[STEP_OUTPUT], args, fireFrames(args, w.reaimed));
 			trigFired = true;
 			trigBegan = w.began;
@@ -3405,12 +3625,34 @@ wake every sample. Plain fields, the engine's. */
 		headPhased = phased;
 	}
 
+	/** Whether this landing sends the pulse jack's pulse (`PulseJack`): EOC
+	as the cycle comes round to its first step again, or a start on it; STEP
+	on every landing; TIE on a start, and on a landing whose voltages differ
+	from the step before's (`Tie`): the step's own volts over CVs and CRVs, a
+	curve's where it begins, the chord over Qnts, the rings lit over Trgs. */
+	bool pulses(const ThisWake& w, const Sound& snd) {
+		float v[PORT_MAX_CHANNELS] = {};
+		int n = 1;
+		if (snd.type == Sound::TRIG)
+			v[0] = (float)snd.mask;
+		else if (snd.type == Sound::CHORD)
+			n = std::max(chordOf(snd.chord(), v), 1);
+		else
+			n = jackVolts(snd, v);
+		const bool moved = tie.moved(v, n, w.began, w.reaimed);
+		switch (pulseJack()) {
+			case PULSE_STEP: return true;
+			case PULSE_TIE: return w.start || moved;
+			default: return (w.roundCame && !w.start) || w.startOne;
+		}
+	}
+
 	/** Randomize rolls the knobs, not the transport: the mode stays, HALT
 	stopping a Seq over a block, and so do the slew, BLEP and Oversampling,
-	helpers and no voice. */
+	helpers and no voice, and Poly steps, which says what a step is. */
 	bool rolled(int p) override {
-		return p != MODE_PARAM && p != SLEW_PARAM && p != SLEW_ON_PARAM && p != BLEP_HZ_PARAM && p != OVER_HZ_PARAM &&
-		       p != BLEP_PARAM && p != OVER_PARAM && p != SLEW_ON_HZ_PARAM;
+		return p != MODE_PARAM && p != ACROSS_PARAM && p != SLEW_PARAM && p != SLEW_ON_PARAM && p != BLEP_HZ_PARAM && p != OVER_HZ_PARAM &&
+		       p != BLEP_PARAM && p != OVER_PARAM && p != SLEW_ON_HZ_PARAM && p != PULSE_PARAM;
 	}
 };
 

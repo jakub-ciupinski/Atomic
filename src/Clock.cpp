@@ -253,6 +253,41 @@ struct Clock : Member, Probe, RateMode {
 	// beat's own.
 	TrigCounter beatIn;      // its edges and its gaps, a gap a reset fell in not measured (`resetFell`)
 	double beatPeriod = 0.0; // frames a beat, the last gap measured
+	/** The cable's cycle as the mean of its gaps over the last half second
+	to a second, two blocks of at least half a second each, the one filling
+	and the one before it. A naive square's edges fall on whole frames, so
+	any one gap is a whole number of them, 9 or 10 for a 5 kHz cycle of 9.6,
+	over a hundred cents off; the ramp locks to every edge, so that never
+	gathers, but a pitch named or kept from one gap would carry it. The
+	readout in hertz and the pitch a pull keeps read this (`heardCycle`).
+	A gap more than a frame from the mean is a new pitch, a melody's next
+	note, and starts the mean afresh: a steady cycle's gaps, whole frames or
+	measured finer, never stand a frame from its mean, and a mean carried
+	across the change named and kept a pitch the cable never played. */
+	struct GapMean {
+		double sum[2] = {0.0, 0.0};
+		int n[2] = {0, 0};
+		void add(double gap, double block) {
+			if (n[0] + n[1] > 0 && std::abs(gap - mean()) > 1.0)
+				*this = GapMean();
+			sum[0] += gap;
+			n[0]++;
+			if (sum[0] >= block) {
+				sum[1] = sum[0];
+				n[1] = n[0];
+				sum[0] = 0.0;
+				n[0] = 0;
+			}
+		}
+		double mean() const { return n[0] + n[1] > 0 ? (sum[0] + sum[1]) / (double)(n[0] + n[1]) : 0.0; }
+	};
+	GapMean gapMean;
+	/** The cycle heard in hertz: the mean of the gaps, the last gap before
+	there is one. */
+	double heardCycle() const {
+		const double m = gapMean.mean();
+		return m > 0.0 ? m : beatPeriod;
+	}
 	double beatPeriodBefore = 0.0; // and as it stood before the last beat (`restart`)
 	bool gapSkipped = false; // the last reset left the gap it fell in unmeasured
 	bool waiting = true;     // the next trigger is a start: the tick it lands is sounded as it stands
@@ -365,9 +400,17 @@ struct Clock : Member, Probe, RateMode {
 		const double at = (double)yBase - anchorBeats + (double)(q - yBase * ppqn) / (double)ppqn;
 		return anchorTime + at * beatFrames;
 	}
-	/** The next pulse after where the beats stand, after a change of setting. */
+	/** The next pulse after where the beats stand, after a change of setting.
+	Stopped, they stand where the pause left them, `beatsAt` running on past
+	it until RUN re-anchors, and a pulse on that very point is still to come,
+	as a change of division while stopped counts it. */
 	void ppqFrom(int64_t f) {
-		ppqNext = beatFrames > 0.0 ? (int64_t)std::floor(beatsAt(f) * ppqn) + 1 : 0;
+		if (beatFrames <= 0.0)
+			ppqNext = 0;
+		else if (ownRunning)
+			ppqNext = (int64_t)std::floor(beatsAt(f) * ppqn) + 1;
+		else
+			ppqNext = (int64_t)std::ceil(anchorBeats * ppqn);
 	}
 	json_t* dataToJson() override {
 		json_t* rootJ = json_object();
@@ -668,7 +711,7 @@ struct Clock : Member, Probe, RateMode {
 		if (beatPeriod <= 0.0)
 			return;
 		if (hzMode) {
-			const double heard = freqKept(sampleRate / beatPeriod / tempoGain());
+			const double heard = freqKept(sampleRate / heardCycle() / tempoGain());
 			keptId = FREQ_PARAM;
 			keptSet = clamp((float)std::log2(heard / FREQ_C4), paramQuantities[FREQ_PARAM]->getMinValue(),
 			                paramQuantities[FREQ_PARAM]->getMaxValue());
@@ -1274,6 +1317,17 @@ struct Clock : Member, Probe, RateMode {
 
 	bool runningWork = false; // what `Count::running` says: running, and following, not waiting on a start
 
+	/** The half in whole frames, worked out again only when the half moves:
+	it stands for as long as the tempo does. */
+	double highForKept = -1.0;
+	int highFramesKept = 1;
+	int highFramesOf(double highFor) {
+		if (highFor != highForKept) {
+			highForKept = highFor;
+			highFramesKept = std::max(wholeOf(std::min(highFor, 1e9)), 1);
+		}
+		return highFramesKept;
+	}
 	/** The CLK jack, each sample, once the tick is made. */
 	void pulseOut(int64_t f, bool run, bool following, float sampleRate) {
 		// High for the first half of every tick, the tick as it
@@ -1309,10 +1363,14 @@ struct Clock : Member, Probe, RateMode {
 			tickNow = following ? beatPeriod : beatFrames / ppqn;
 		const double highFor = tickNow > 0.0 ? tickNow / 2.0 : (double)pulseFrames(sampleRate);
 		// Band-limited, in hertz, the half is measured from where the tick
-		// fell inside its frame, so both edges stand where they fell.
+		// fell inside its frame, so both edges stand where they fell. On
+		// whole frames the half is a count of them, the nearest to half the
+		// tick and at least one: compared as a float a hair over its whole
+		// value, the high side took the ceiling, 3 frames of a 4-frame tick.
+		// Held under an int's reach, a followed gap of hours being possible.
 		const double tickTime = (double)lastPulseFrame + 1.0 - lastAfter;
 		const bool half = blepWork ? lastPulseFrame >= 0 && (double)(f + 1) - tickTime < highFor
-		                           : from >= 0 && (double)(f - from) < highFor;
+		                           : from >= 0 && f - from < highFramesOf(highFor);
 		bool high = false;
 		if (pulsedNow) {
 			high = !pulseHigh;
@@ -1360,6 +1418,7 @@ struct Clock : Member, Probe, RateMode {
 			phHeld = 0.f;
 			phOn = false;
 			phaseZero();
+			gapMean = GapMean();
 			rampOut = 0.f;
 			rampFlowed = false;
 			// Following, the cable's gap is counted afresh in the other
@@ -1417,6 +1476,7 @@ struct Clock : Member, Probe, RateMode {
 			waiting = true;
 			halted = !run;
 			beatPeriod = 0.0;
+			gapMean = GapMean();
 			beatFrame = -1;
 			ownRunning = false;
 		}
@@ -1438,6 +1498,8 @@ struct Clock : Member, Probe, RateMode {
 			if (edge && gapSkipped)
 				beatIn.resetWith();
 		}
+		if (edge && beatIn.measured)
+			gapMean.add(gapIn(), 0.5 * args.sampleRate);
 		if (following) {
 			const uint32_t madeBefore = pulses;
 			follow(f, run, want, edge);
@@ -1502,8 +1564,9 @@ struct Clock : Member, Probe, RateMode {
 		if ((f % CONTROL_PERIOD) == 0) {
 			const bool silent = following && (beatPeriod <= 0.0 || beatIn.lastFrame < 0);
 			bpmNow.store(silent ? -1 : clamp(wholeOf(bpm), 0, TEMPO_MAX), std::memory_order_relaxed);
-			// In hertz the same, the pitch the cable's cycle, unrounded.
-			const double heard = hzMode ? args.sampleRate / beatPeriod : bpm;
+			// In hertz the same, the pitch the cable's cycle, unrounded,
+			// the mean of its gaps (`gapMean`).
+			const double heard = hzMode ? args.sampleRate / heardCycle() : bpm;
 			heardNow.store(following && !silent ? heard : -1.0, std::memory_order_relaxed);
 			bpmGain.store(tempoGain(&gainPow), std::memory_order_relaxed);
 			hzNow.store(!following ? pitch() : silent ? -1.0 : heard, std::memory_order_relaxed);
@@ -1898,11 +1961,12 @@ struct TempoParam : ScreenParam {
 		Clock* c = paramModule<Clock>(this);
 		return c ? relaxed(c->bpmGain) : 1.0;
 	}
+	/** The default as shown, the setting worked back from it under the
+	jack's gain, as a typed value is (`TempoQuantity::setDisplayValue`,
+	`FreqQuantity::setDisplayValue`): 120 BPM, or C4 in hertz. */
 	void resetToDefault(engine::ParamQuantity* pq) override {
-		if (hzShown)
-			pq->setValue(pq->getDefaultValue());
-		else
-			pq->setValue((float)(pq->getDefaultValue() / gain()));
+		const double d = pq->getDefaultValue();
+		pq->setValue((float)(hzShown ? d - std::log2(gain()) : d / gain()));
 	}
 	/** The frequency on three cells, as many decimals as they leave room
 	for: under a hundred hertz, whole hertz to 999, and past that the same

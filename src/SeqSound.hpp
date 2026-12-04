@@ -14,6 +14,9 @@ header to include anywhere else. */
 	before it shapes: a sequencer tied to cartridges inherits their polyphony.
 	A source, a CV or a Trg,
 	holds one value a step and stays mono. */
+	/** The member a preview sounded at the last sounding, none where none did:
+	a preview's trigger fires as it comes onto a member (`previewed`). */
+	Cartridge* previewedWas = nullptr;
 	void soundVoices(Cartridge* m, int sub, const Signal& sig, bool routing, bool transforms, int color, Sound& snd,
 	                 bool light = true) {
 		if (snd.type != Sound::VOLTS || (m->traits & tree::T_SOURCE))
@@ -94,10 +97,11 @@ header to include anywhere else. */
 		// The member sounded: the one stood on, or in PREVIEW the one
 		// chosen by hand.
 		Cartridge* chosenMember = stood;
+		bool byHand = false;
 		if (preview() && !gates)
 			for (Cartridge* c : chain)
-				if (mode() == MODE_PREVIEW ? c->previewing() : c->holding())
-					chosenMember = c;
+				if (c->previewing())
+					chosenMember = c, byHand = true;
 		float fadeA = 0.f;
 		Cartridge* fadeNext = fadeOf(stood, chosenMember, fadeA, w);
 		routeAll(routing || (transforms && in.live()), stood, fadeNext, fadeA);
@@ -118,16 +122,26 @@ header to include anywhere else. */
 		soundVoices(chosenMember, sub, sig, routing, transforms, color, snd);
 		chosenMember->read(lane, color, snd.value);
 		// And whether I struck it, a step begun there and its trigger
-		// fired, for a Trg's bloom.
+		// fired, for a Trg's bloom. Whether the block holds its steps as
+		// gates is asked only where a strike or the gates want it, the
+		// block's leftmost a Trg's corner being the only one that says.
+		const bool trig = snd.type == Sound::TRIG;
+		const bool held = (w.fires || trig) && !chain[0]->pulsesSteps();
 		if (w.fires)
-			chosenMember->struck(lane, sub, args.frame + fireFrames(args, w.reaimed), w.began, w.reaimed);
+			chosenMember->struck(lane, sub, args.frame + fireFrames(args, w.reaimed), w.began, w.reaimed, held);
+		// And a preview coming onto it, which fires a step's trigger once as
+		// it comes onto the member and not again while the hand stays.
+		if (byHand && previewedWas != chosenMember)
+			chosenMember->previewed(lane, args.frame + fireFrames(args, false));
+		previewedWas = byHand ? chosenMember : nullptr;
 		Cartridge* anchored = anchorOf(chosenMember, sub, w);
 		if (fadeNext)
 			weighFade(stood, fadeNext, fadeA, anchored);
 		lightNotes(chosenMember, snd);
-		if (snd.type == Sound::TRIG) {
+		if (trig) {
 			gateMask = snd.mask;
 			gateRings = rings;
+			gateHeld = held;
 		}
 		return snd;
 	}

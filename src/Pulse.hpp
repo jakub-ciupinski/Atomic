@@ -183,10 +183,22 @@ struct HeldSpans {
 	/** Every bar's level, `level` holding `LANES` of them: `Held::see` on
 	each side of each, the same comparisons in the same order, four bars to
 	an instruction. The halves are `std::max(v, 0.f)` and `std::min(v, 0.f)`
-	as the library writes them, so a nought keeps the sign it came with. */
-	void see(const float* level) {
+	as the library writes them, so a nought keeps the sign it came with.
+	The bars from `still` up to `stillEnd` are known to be +0: a four of
+	them whole is a look's nought when nothing has been seen since the last
+	look, and leaves its catch as it is otherwise (a nought is never further
+	from nought than what was caught), so it is written or skipped, not
+	compared. */
+	void see(const float* level, int still = 0, int stillEnd = 0) {
 		using rack::simd::float_4;
 		for (int i = 0; i < LANES; i += 4) {
+			if (i >= still && i + 4 <= stillEnd) {
+				if (!any) {
+					float_4(0.f).store(upCaught + i);
+					float_4(0.f).store(downCaught + i);
+				}
+				continue;
+			}
 			const float_4 v = float_4::load(level + i);
 			float_4 up = rack::simd::ifelse(v < 0.f, 0.f, v), down = rack::simd::ifelse(0.f < v, 0.f, v);
 			if (any) {

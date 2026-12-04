@@ -12,7 +12,7 @@
 The kind is that of the nearest module to the gatherer's left that can be
 gathered and that no gatherer to its left has taken already; the members are
 every module of that kind to its left, at any distance, that none has taken,
-the sixteen nearest (a Mix's fifteen), in rig order. Who takes first is the
+the sixteen nearest (a Mix's sixty-four), in rig order. Who takes first is the
 parse's order, left to right: a gatherer further left has told its members
 they are taken (`TOLD_BUNDLED`) before the next one looks. So POLY and MIX
 share a rig out between them as two Polys do: SEQ SEQ CV CV MIX POLY sums the
@@ -30,7 +30,59 @@ Poly takes an empty Mix as it takes a full one. */
 
 namespace rig {
 
+/** A Poly's channels, a polyphonic cable's sixteen, and the rows a body
+lays at full height, a gatherer's own rows among them. */
 const int GATHER_MAX = 16;
+/** The most rows any gatherer has, a Mix's sixty-four channels: past the
+body's seats its rows shrink to fit (`GatherRows`). */
+const int GATHER_MOST = 64;
+static_assert(Stack::ROWS == GATHER_MOST, "stacked cables give as many rows as a gatherer can have");
+
+/** `BITS` a row, for every row a gatherer can have, a whole number of rows
+to a word, as the wake leaves them: four for a colour or a face, plus one,
+nought for none (`RowNibbles`), and eight for the stacked cable a row came
+by, counted from nought, since there may be as many cables as rows
+(`RowBytes`). */
+template <int BITS>
+struct RowPack {
+	static constexpr int PER = 64 / BITS; // rows a word
+	static constexpr int WORDS = GATHER_MOST / PER;
+	static constexpr uint64_t MASK = (1ull << BITS) - 1;
+	static_assert(64 % BITS == 0 && GATHER_MOST % PER == 0, "rows packed fill whole words");
+	uint64_t w[WORDS] = {};
+	int at(int c) const { return c >= 0 && c < GATHER_MOST ? (int)((w[c / PER] >> (BITS * (c % PER))) & MASK) : 0; }
+	void put(int c, int v) {
+		if (c >= 0 && c < GATHER_MOST)
+			w[c / PER] |= ((uint64_t)v & MASK) << (BITS * (c % PER));
+	}
+};
+using RowNibbles = RowPack<4>;
+using RowBytes = RowPack<8>;
+static_assert(GATHER_MOST <= (int)RowBytes::MASK + 1, "a row's cable, counted from nought, fits its byte");
+/** The same, published: each word stored whole, so a frame sees every row
+of a word from one wake. */
+template <int BITS>
+struct AtomicPack {
+	std::atomic<uint64_t> w[RowPack<BITS>::WORDS];
+	AtomicPack() {
+		for (auto& x : w)
+			x.store(0, std::memory_order_relaxed);
+	}
+	void store(const RowPack<BITS>& n) {
+		for (int i = 0; i < RowPack<BITS>::WORDS; i++)
+			w[i].store(n.w[i], std::memory_order_relaxed);
+	}
+};
+using AtomicNibbles = AtomicPack<4>;
+using AtomicBytes = AtomicPack<8>;
+using ::relaxed; // the overload below would hide the one for an atomic
+template <int BITS>
+inline RowPack<BITS> relaxed(const AtomicPack<BITS>& a) {
+	RowPack<BITS> n;
+	for (int i = 0; i < RowPack<BITS>::WORDS; i++)
+		n.w[i] = relaxed(a.w[i]);
+	return n;
+}
 
 /** A gatherer is what the manifest's `reads` column says bundles or sums,
 so a new one declares it in its row and nowhere else. */
@@ -191,9 +243,9 @@ inline int nearestKind(const tree::Left& left, int place, bool sums) {
 first, and their kind returned, a manifest row, or minus one for none. The
 gatherer tells them afterwards, not while: a statement made to a member is
 passed on down its block (`relays`), and would mark its peers taken before the
-gatherer came to them. `most` is how many rows the gatherer has: a Mix gives
-its sixteenth to the sum, and a member it had no row for would be taken from
-the gatherer to its right for nothing. `choice` is the strip's: the nearest
+gatherer came to them. `most` is how many rows the gatherer has, a Poly's
+sixteen or a Mix's sixty-four, and a member it had no row for would be taken
+from the gatherer to its right for nothing. `choice` is the strip's: the nearest
 kind, or a kind and a group of it. `sums` is whether the gatherer is a Mix
 (`freeFor`). */
 inline int gather(const tree::Left& left, int place, bool sums, std::vector<Member*>& chain, int most = GATHER_MAX,
@@ -275,7 +327,7 @@ struct GatherReads {
 	std::atomic<bool> stripNow{false};
 	/** Each row's source module, by id, minus one for a cable's: what the
 	hover points at, a row's or the strip's every one. */
-	std::atomic<int64_t> srcIdNow[GATHER_MAX];
+	std::atomic<int64_t> srcIdNow[GATHER_MOST];
 	std::atomic<int> srcNNow{0};
 	GatherReads() {
 		for (auto& i : srcIdNow)
@@ -319,6 +371,7 @@ struct Gatherer : Member, Probe, GatherReads {
 	bool fromJack = false;
 	/** The cables stacked in IN, read one by one (Stack.hpp). */
 	Stack stack;
+	Stack* stackOut() override { return &stack; }
 	bool stacked = false;
 	std::atomic<bool> stackedNow{false};
 	std::atomic<uint32_t> rgbNow[ROWS];
@@ -338,12 +391,12 @@ struct Gatherer : Member, Probe, GatherReads {
 	uint32_t headerWork = 0;
 	// Each row's colour, four bits a row, nought for the gatherer's own: the
 	// bars wear the colour of the Seq each came from.
-	std::atomic<uint64_t> colorsNow{0};
-	std::atomic<uint64_t> kindsNow{0}; // each row's source kind, four bits a row, for the hover
-	/** Each row's stacked cable, counted from nought, four bits a row, for
+	AtomicNibbles colorsNow;
+	AtomicNibbles kindsNow; // each row's source kind, four bits a row, for the hover
+	/** Each row's stacked cable, counted from nought, a byte a row, for
 the hover, while cables are stacked in IN. */
 	int srcCable[ROWS] = {};
-	std::atomic<uint64_t> cablesNow{0};
+	AtomicBytes cablesNow;
 	/** Each row's source module, by id, minus one for a cable's, for
 	`srcIdNow`. */
 	int64_t srcId[ROWS] = {};
@@ -357,8 +410,9 @@ the hover, while cables are stacked in IN. */
 	the count has a thing to count. */
 	std::string droppedWords(const char* noun) const {
 		const int d = relaxed(droppedNow);
-		return d == 1  ? string::f("One channel past the %dth %s is left out.", ROWS, noun)
-		       : d > 1 ? string::f("Channels past the %dth %s are left out.", ROWS, noun)
+		const char* th = ROWS % 10 == 2 && ROWS % 100 != 12 ? "nd" : "th"; // the 16th row, the 64th fader
+		return d == 1  ? string::f("One channel past the %d%s %s is left out.", ROWS, th, noun)
+		       : d > 1 ? string::f("Channels past the %d%s %s are left out.", ROWS, th, noun)
 		               : std::string();
 	}
 	std::atomic<bool> fromJackNow{false};
@@ -373,6 +427,11 @@ the hover, while cables are stacked in IN. */
 	/** How many sources I have rows for: a row of my body past them is my
 	own, a Mix's sum. */
 	static constexpr int SOURCE_ROWS = ROWS;
+	/** How many of my sources' rows stand at full height, the body's
+	sixteen less my own rows: past them my sources' rows shrink to fit
+	(`GatherRows`), my own rows keeping their size. */
+	static constexpr int SEATS = GATHER_MAX - (BARS - ROWS);
+	static_assert(ROWS <= GATHER_MOST && SEATS > 0 && SEATS <= ROWS, "a gatherer's rows fit what is published of them");
 
 	/** A cable in IN changes what I gather, nothing, so it is a change of
 	the parse as well as of the wiring. */
@@ -403,6 +462,7 @@ the hover, while cables are stacked in IN. */
 			return;
 		chain.clear();
 		choiceParsed = choiceCode();
+		leftParsed = left.size() > 0;
 		const bool sums = readerKind() == READ_MIX;
 		offerWork = offerOf(left, place, sums);
 		const bool jack = inputs[Self::IN_INPUT].isConnected();
@@ -412,6 +472,7 @@ the hover, while cables are stacked in IN. */
 		takeGathered(chain);
 	}
 	bool jackParsed = false; // whether the parse found a cable in IN
+	bool leftParsed = false; // whether the parse found anything to my left
 	bool gathersNothing() override { return chain.empty() && !jackParsed; }
 	int choiceParam() override { return Self::GATHER_PARAM; }
 	/** The strip's choice as it stands, an integer from its param. */
@@ -466,13 +527,12 @@ the hover, while cables are stacked in IN. */
 		dropped = 0;
 		stacked = false;
 		if (fromJack) {
-			float each[Stack::MAX];
+			float each[Stack::ROWS];
 			const int k = stack.read(each);
 			stacked = k >= 2;
 			const int given = stacked ? k : inputs[Self::IN_INPUT].getChannels();
 			srcN = clamp(given, 0, ROWS);
-			// A sixteen-voice cable has one voice past a Mix's fifteen rows,
-			// and the tooltip says so.
+			// A voice past my last row is left out, and the tooltip says so.
 			dropped = std::max(given - ROWS, 0) + (stacked ? stack.past : 0);
 			for (int c = 0; c < srcN; c++) {
 				// A voice that is not a number is stopped on its own, the
@@ -486,7 +546,7 @@ the hover, while cables are stacked in IN. */
 			}
 		}
 		else {
-			float got[2 * GATHER_MAX]; // a Poly member gives up to sixteen past the rows already had
+			float got[GATHER_MOST + GATHER_MAX]; // a Poly member gives up to sixteen past the rows already had
 			for (Member* m : chain) {
 				// A chord gives every note, and a bar of gates across Trgs
 				// every gate.
@@ -527,14 +587,14 @@ the hover, while cables are stacked in IN. */
 	row's own number after the kind, which reads one POLY's two channels as
 	two POLYs. A trigger is a SEQ's, walking its TRGs, so it is named by its
 	SEQ, and always which trigger. */
-	std::string rowFrom(int c, bool cables, bool jack, uint64_t kinds) {
+	std::string rowFrom(int c, bool cables, bool jack, const RowNibbles& kinds) {
 		if (cables) {
-			const uint64_t of = relaxed(cablesNow);
+			const RowBytes of = relaxed(cablesNow);
 			const int rows = std::min(relaxed(srcNNow), ROWS);
-			const int cable = (int)((of >> (4 * c)) & 0xf);
+			const int cable = of.at(c);
 			int channel = 0, channels = 0;
 			for (int r = 0; r < rows; r++)
-				if ((int)((of >> (4 * r)) & 0xf) == cable) {
+				if (of.at(r) == cable) {
 					channels++;
 					channel += r <= c;
 				}
@@ -542,8 +602,8 @@ the hover, while cables are stacked in IN. */
 		}
 		if (jack)
 			return string::f("Channel %d of the cable", c + 1);
-		const int k = (int)((kinds >> (4 * c)) & 0xf);
-		const int rows = std::min(relaxed(srcNNow), GATHER_MAX);
+		const int k = kinds.at(c);
+		const int rows = std::min(relaxed(srcNNow), ROWS);
 		const int64_t id = relaxed(srcIdNow[c]);
 		int place = 0, channel = 0, channels = 0;
 		for (int r = 0; r < rows; r++) {
@@ -607,12 +667,18 @@ the hover, while cables are stacked in IN. */
 	have no rails. */
 	float barLevel(int c) { return clamp(self().meterLevel(c, std::min(srcN, ROWS)), -10.f, 10.f); }
 	float meterLevel(int c, int k) { return c < k ? srcV[c] : 0.f; }
-	/** Every bar's level as this wake leaves it, for the next look. */
+	/** Every bar's level as this wake leaves it, for the next look. A
+	row past my sources is nought by `meterLevel`, so only the sources' bars
+	and my own are asked, and the rows between are told to `see` as nought
+	(a Mix of sixty-four rows over a few sources saw them all every wake). */
 	void seeLevels() {
 		alignas(16) float level[HeldSpans<BARS>::LANES] = {};
-		for (int c = 0; c < BARS; c++)
+		const int k = std::min(srcN, ROWS);
+		for (int c = 0; c < k; c++)
 			level[c] = barLevel(c);
-		held.see(level);
+		for (int c = ROWS; c < BARS; c++)
+			level[c] = barLevel(c);
+		held.see(level, k, ROWS);
 		barsRest = false;
 	}
 	/** Stacked cables are read one by one, and the row is woken by the
@@ -640,21 +706,20 @@ the hover, while cables are stacked in IN. */
 	none. */
 	static_assert(MAX_COLORS < 16 && manifest::F_COUNT < 16, "a colour or a face plus one fits four bits");
 	void publishReads() override {
-		uint64_t cols = 0;
-		uint64_t kinds = 0;
-		uint64_t cables = 0;
+		RowNibbles cols, kinds;
+		RowBytes cables;
 		for (int c = 0; c < std::min(srcN, ROWS); c++) {
 			if (stacked)
-				cables |= (uint64_t)(srcCable[c] & 0xf) << (4 * c);
+				cables.put(c, srcCable[c]);
 			if (srcCol[c] >= 0 && srcCol[c] < MAX_COLORS)
-				cols |= (uint64_t)(srcCol[c] + 1) << (4 * c);
+				cols.put(c, srcCol[c] + 1);
 			if (srcKind[c] >= 0 && srcKind[c] < manifest::F_COUNT)
-				kinds |= (uint64_t)(srcKind[c] + 1) << (4 * c);
+				kinds.put(c, srcKind[c] + 1);
 		}
-		colorsNow.store(cols, std::memory_order_relaxed);
-		kindsNow.store(kinds, std::memory_order_relaxed);
-		cablesNow.store(cables, std::memory_order_relaxed);
-		for (int c = 0; c < GATHER_MAX; c++)
+		colorsNow.store(cols);
+		kindsNow.store(kinds);
+		cablesNow.store(cables);
+		for (int c = 0; c < GATHER_MOST; c++)
 			srcIdNow[c].store(c < srcN ? srcId[c] : -1, std::memory_order_relaxed);
 		srcNNow.store(srcN, std::memory_order_relaxed);
 		droppedNow.store(dropped, std::memory_order_relaxed);
@@ -670,8 +735,10 @@ the hover, while cables are stacked in IN. */
 		gatheredNow.store(kindWork, std::memory_order_relaxed);
 		nearestNow.store(nearestWork, std::memory_order_relaxed);
 		// The strip stands while there is something to choose among, or a
-		// choice made, and no cable in charge.
-		stripNow.store(!fromJack && (offerWork != 0 || choiceParsed != 0), std::memory_order_relaxed);
+		// choice made and a rig to my left to make it in, and no cable in
+		// charge: standing first, alone or not, I am my standalone self,
+		// whatever choice I keep for when I am bonded again.
+		stripNow.store(!fromJack && (offerWork != 0 || (choiceParsed != 0 && leftParsed)), std::memory_order_relaxed);
 		// A gathering that yields nothing, a choice nothing answers, has
 		// nothing to name, and the caption says OUT rather than naming what
 		// it carries nothing of.

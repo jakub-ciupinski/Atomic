@@ -96,9 +96,8 @@ struct AtnGlass : Widget {
 		NVGcontext* vg = args.vg;
 		AtnLane* L = gain;
 		const float W = box.size.x, h = box.size.y;
-		const float off = L->offVolts(), g = L->gainVolts();
-		float lo, hi;
-		L->spanOf(g, lo, hi);
+		float off, lo, hi;
+		L->windowShown(off, lo, hi);
 		// On the device's pixels, as the handles are (`AtnLane::handleRect`).
 		const float yTop = snapY(vg, L->yOf(off + hi));
 		const float yBot = snapY(vg, L->yOf(off + lo));
@@ -124,10 +123,13 @@ struct AtnGlass : Widget {
 		const NVGcolor col = L->color(r);
 		const NVGcolor pane = SCREEN_FACE;
 		const float W = box.size.x, h = box.size.y, seam = W / 2.f;
-		const float off = L->offVolts(), g = L->gainVolts();
+		float off, lo, hi;
+		L->windowShown(off, lo, hi);
+		// Where the output sits with nothing at the input: the offset in
+		// force, fader and jack together, in BI the window's middle and in
+		// UNI its floor, or its ceiling turned over, never the middle there.
+		const float anchor = r && relaxed(r->uniNow) ? L->offVolts() : off;
 		auto yOf = [&](float v) { return L->yOf(v); };
-		float lo, hi;
-		L->spanOf(g, lo, hi);
 		paintGlassLit(vg, Rect(Vec(0.f, 0.f), Vec(W, h)));
 
 		// The playheads standing on me, behind everything else on the glass,
@@ -153,12 +155,12 @@ struct AtnGlass : Widget {
 			const NVGcolor lit = r->jackLiveNow() ? cableOf(r) : col;
 			const int n = clamp(r->meter.lanesNow.load(std::memory_order_acquire), 1, (int)PORT_MAX_CHANNELS);
 			for (int c = 0; c < n; c++) {
-				float from = yOf(off), to = from;
+				float from = yOf(anchor), to = from;
 				const bool audio = relaxed(r->meter.audioNow[c]);
 				if (audio) {
 					const float peak = relaxed(r->meter.peakNow[c]);
-					from = yOf(off + peak);
-					to = yOf(off - peak);
+					from = yOf(anchor + peak);
+					to = yOf(anchor - peak);
 				}
 				else
 					to = yOf(relaxed(r->meter.levelNow[c]));
@@ -193,7 +195,7 @@ struct AtnGlass : Widget {
 		// the nought mark under it rather than showing it through: the same
 		// painter and thickness as the scale's heavy ticks, so on nought it
 		// is the nought tick's device pixels exactly, at every zoom.
-		paintLine(vg, 0.f, W, yOf(off), 2.f, over(pane, col, 0.45f * col.a));
+		paintLine(vg, 0.f, W, yOf(anchor), 2.f, over(pane, col, 0.45f * col.a));
 
 		// The reach read out on the offset's side: its top, its foot, and
 		// the centre line, each just inside the black against the module's
@@ -204,7 +206,7 @@ struct AtnGlass : Widget {
 		// same, and where the black is too narrow to hold three.
 		{
 			const float top = off + hi, bot = off + lo;
-			const float ty = yOf(top), by = yOf(bot), cy = yOf(off);
+			const float ty = yOf(top), by = yOf(bot), cy = yOf(anchor);
 			const float px = 7.f, pad = mm2px(1.9f), x = W - mm2px(0.4f);
 			const NVGcolor ink = color::alpha(col, 0.85f);
 			const bool notes = r && relaxed(r->notesNow);
@@ -213,7 +215,9 @@ struct AtnGlass : Widget {
 			// tolerance, which read one note high of the note the CV could
 			// reach.
 			int footNote = 0, topNote = 0;
-			if (notes && r)
+			if (notes && r && relaxed(r->uniNow))
+				r->uniEnds(off + lo, off + hi, footNote, topNote);
+			else if (notes && r)
 				r->spanEnds(lo, hi, footNote, topNote);
 			auto said = [&](float volts, int dir) {
 				// As the CVs' jacks give it, no rails.
@@ -266,9 +270,9 @@ struct AtnGlass : Widget {
 			const float lx = mm2px(0.4f);
 			if (offset->jackLive() && std::fabs(cy - handleY) > 1.f) {
 				if (clear(cy - pad))
-					L->drawValue(vg, lx, cy - pad, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE, px, ink, said(off, 0));
+					L->drawValue(vg, lx, cy - pad, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE, px, ink, said(anchor, 0));
 				else if (clear(cy + pad))
-					L->drawValue(vg, lx, cy + pad, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE, px, ink, said(off, 0));
+					L->drawValue(vg, lx, cy + pad, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE, px, ink, said(anchor, 0));
 			}
 		}
 	}
@@ -288,6 +292,19 @@ void GainQuantity::setDisplayValueString(std::string s) {
 	if (atn && relaxed(atn->notesNow)) {
 		if (string::trim(s) == getDisplayValueString())
 			return;
+		// In UNI x is the top note: a note typed is that note, and of a
+		// reading "C3 to C5" edited, the note after the last "to".
+		if (relaxed(atn->uniNow)) {
+			const std::string t = string::trim(s);
+			const size_t to = string::lowercase(t).rfind("to ");
+			float volts;
+			if (readNoteName(string::trim(to == std::string::npos ? t : t.substr(to + 3)), volts)) {
+				setValue(clamp(volts, -CV_VOLTS, CV_VOLTS));
+				return;
+			}
+			ParamQuantity::setDisplayValueString(typedBack(s));
+			return;
+		}
 		if (readNoteSpan(string::trim(s), semis)) {
 			setDisplayValue(semis);
 			return;
@@ -318,7 +335,11 @@ void OfsQuantity::setDisplayValue(float v) {
 		setValue(v / (float)OfsCore::MAX_VOLTS);
 }
 void GainQuantity::setDisplayValue(float v) {
-	if (atn && relaxed(atn->notesNow))
+	if (atn && relaxed(atn->uniNow) && relaxed(atn->notesNow))
+		setValue((float)wholeOf(v) / 12.f); // semitones from C4, as the handle reads them
+	else if (atn && relaxed(atn->uniNow))
+		setValue(v);
+	else if (atn && relaxed(atn->notesNow))
 		setValue((float)wholeOf(v) / 12.f);
 	else
 		setValue(v * CV_VOLTS);
@@ -328,25 +349,25 @@ std::string GainQuantity::getDisplayValueString() {
 	const float v = getValue();
 	if (!atn)
 		return decimals(v, 1, 1) + " V";
-	// The fader's own reach, as the handle reads it, not what the jack
-	// makes of it.
-	const Scale scale = atn->spanScale();
 	if (relaxed(atn->notesNow)) {
 		// The notes the CVs really reach, as the glass names them, the one
 		// note alone where the span holds only one: the span in force, the
 		// gain's jack with the knob and a boost held at x1 as the rig takes
-		// it, beside the transpose in force.
-		float lo, hi;
-		const float g = clamp(atn->gainInForce(), -CV_VOLTS, CV_VOLTS);
-		noteSpan(g, scale, lo, hi);
+		// it, beside the transpose in force; in UNI from the floor note to
+		// the top note (`Atn::endsShown`).
 		int foot, top;
-		atn->spanEnds(lo, hi, foot, top);
+		bool down;
+		atn->endsShown(foot, top, down);
 		if (foot == top)
 			return noteName(foot);
-		if (g < 0.f)
+		if (down)
 			return noteName(top) + " down to " + noteName(foot);
 		return noteName(foot) + " to " + noteName(top);
 	}
+	// In UNI the gain is the window's top, or its foot turned over, a
+	// height in volts as the offset's is.
+	if (relaxed(atn->uniNow))
+		return decimals(atn->gainInForce(), 1, 3) + " V";
 	// Signed, because below the line inverts and that is the whole of what
 	// this module is: x-1.00 and x1.00 read the same until the sign is there,
 	// and they are opposites. In force, the gain's jack with the knob, as the
@@ -358,19 +379,29 @@ std::string GainQuantity::getDisplayValueString() {
 reaching the block's top at the corner. */
 const EdgeTab ATN_CLAMP_TAB = {FOOT_CAP_Y, 1, -1};
 
-/** An Atn is titled ATN wherever it stands and whatever it does; its output
-jack says OUT. */
+/** The variants in the order the arrows walk them and the word the title
+says for each as it comes: BI and UNI, and ATN the module's own name. */
+inline const char* atnModeWord(int uni) { return uni ? "UNI" : "BI"; }
+
+/** An Atn is titled ATN wherever it stands and whatever it does, its
+variant's word for a moment after the variant changes (`ModeFlash`), or a
+step jack's after that changes (`StepArrows`), whichever was last; its jacks'
+captions say their variants while a Seq walks it, IN and OUT otherwise. */
 struct AtnPanel : Panel {
+	ModeFlash flash;
+	StepArrows outs;
+	uint64_t version() override { return flash.stamp() * 4099 + outs.version(); }
 	void draw(const DrawArgs& args) override {
-		drawPlate(args, this, "ATN", mm2px(SCREEN_Y), mm2px(ATN_SCREEN_H));
+		const ModeFlash& f = outs.latest(flash);
+		drawPlate(args, this, "ATN", mm2px(SCREEN_Y), mm2px(ATN_SCREEN_H), f.word, f.weight());
 		// Each jack's caption is its lane's operator, the times over the
 		// gain's and the plus over the offset's; the line from each jack to
 		// its lane is AtnWires, since it lights with the cable.
 		drawTimesMark(args.vg, mm2px(CX), mm2px(capAbove(ATN_GAIN_Y)), mm2px(ATN_MARK_R), INK);
 		drawPlusMark(args.vg, mm2px(CX), mm2px(capAbove(ATN_OFS_Y)), mm2px(ATN_MARK_R), INK);
-		drawCaption(args.vg, CX, IN_CAP_Y, "IN", INK);
+		drawCaption(args.vg, CX, IN_CAP_Y, outs.inWord(), INK);
 		drawOutBlock(args.vg, BLOCK_Y, BLOCK_H, {ATN_CLAMP_TAB});
-		drawCaption(args.vg, CX, FOOT_CAP_Y, "OUT", PALE);
+		drawCaption(args.vg, CX, FOOT_CAP_Y, outs.word(), PALE);
 	}
 };
 
@@ -588,6 +619,19 @@ struct AtnWidget : MemberWidget {
 	Atn* atn = nullptr;
 	AtnArrow* arrow = nullptr;      // into IN
 	AtnArrow* rightArrow = nullptr; // under the glass, pointing right
+	AtnPanel* plate = nullptr;
+	/** The variant, BI or UNI, on the title's arrows, offered only where
+	the gain is a height, in volts or notes (`Atn::uniMeans`). */
+	VariantArrows arrows;
+	/** Variant `to`, BI nought and UNI one, one undo. */
+	void setMode(int to) {
+		if (!atn)
+			return;
+		GestureChanges turn;
+		turn.note(atn, Atn::UNI_PARAM);
+		atn->params[Atn::UNI_PARAM].setValue((float)to);
+		turn.push(std::string("ATN variant: ") + atnModeWord(to));
+	}
 	/** The neighbours this panel last saw the engine parse it between, by
 	id, minus one for none, and whether it has seen any yet (`bond`). */
 	int64_t bondLeft = -2, bondRight = -2;
@@ -685,12 +729,19 @@ struct AtnWidget : MemberWidget {
 			bond(run);
 			arrow->visible = arrow->shown();
 			rightArrow->visible = rightArrow->shown();
+			plate->flash.see(atn->uniSet() ? 1 : 0, atnModeWord(atn->uniSet() ? 1 : 0));
 		}
+		arrows.show(this);
+		plate->outs.step(this);
 		MemberWidget::step();
 	}
 	AtnWidget(Atn* module) {
 		atn = module;
-		open(module, new AtnPanel);
+		plate = new AtnPanel;
+		open(module, plate);
+		arrows.offered = [=]() { return !atn || relaxed(atn->uniOfferedNow); };
+		arrows.add(this, 2, [=]() { return atn && atn->uniSet() ? 1 : 0; }, [=](int to) { setMode(to); },
+		           "BI reaches the gain either side of the offset; UNI runs from the offset to the gain.");
 
 		FlatScreen* screen = createWidget<FlatScreen>(mm2px(Vec(0.f, SCREEN_Y)));
 		screen->box.size = mm2px(Vec(PANEL_W, ATN_SCREEN_H));
@@ -735,6 +786,7 @@ struct AtnWidget : MemberWidget {
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, ATN_OFS_Y)), module, Atn::OFS_CV_INPUT));
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, IN_Y)), module, Atn::IN_INPUT));
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), module, Atn::CV_OUTPUT));
+		plate->outs.add(this, module, Vec(CX, FOOT_Y), Vec(CX, IN_Y), "ATN");
 		// The clamp, a diode on the block's right edge level with the OUT
 		// caption, the very place a Seq's slew stands (`seqCapY(6)`), its tab
 		// reaching the block's top (`ATN_CLAMP_TAB`): a toggle, lit in the

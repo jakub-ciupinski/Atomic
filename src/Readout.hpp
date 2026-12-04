@@ -133,7 +133,7 @@ is a bit each, as those painters take it, and for a sign the minus and the
 arms; `hot` is a direction under the pointer. A pie is the one mark that
 keeps its cell's digit: a disc in the corner past the last cell's foot
 right (`pieAt`), where a seven-segment cell keeps its decimal point, lit by
-`lit` of `whole` (`paintPie`), so a free rate reads x3 with a little over a tenth of its pie lit for x3.11,
+`lit` of `whole` (`paintPie`), counter-clockwise for a negative `lit`, so a free rate reads x3 with a little over a tenth of its pie lit for x3.11,
 x2 with the lit rim alone for x2., and the hover gives every decimal; a
 whole of nought is the pie off, its ghost alone. */
 struct CellMark {

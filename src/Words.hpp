@@ -169,6 +169,25 @@ inline void retipOut(Module* m, int id, const Tip& t) {
 	if (m)
 		retip(m->outputInfos[id], t);
 }
+/** A step's OUT jack named as its variant says (`StepOut`, nought for OUT):
+the module's own tip `own` under OUT; `run` for a TRG walked ring by ring,
+whose trigger is a pass begun: the playhead arriving, or a walk that never
+leaves the TRG coming round (`Trg::passes`). */
+inline Tip stepOutTip(int variant, const Tip& own, bool run = false) {
+	if (variant == 1)
+		return {"Trigger", run ? "A trigger each time a playhead of the SEQ begins a pass over this TRG, its first trigger lit or not; channel n for playhead n."
+		                       : "A trigger each time a playhead of the SEQ lands on this step; channel n for playhead n."};
+	return own;
+}
+/** A step's IN jack named as its variant says (`StepIn`, nought for SET):
+the module's own tip `own` under SET; `run` for a TRG walked ring by ring, a
+run of steps, which a jump lands on the first of. */
+inline Tip stepInTip(int variant, const Tip& own, bool run = false) {
+	if (variant == 1)
+		return {"Jump", run ? "A trigger sends the SEQ's playhead to this TRG's first step on its next clock, at once if none runs; a poly cable's channel n sends playhead n."
+		                    : "A trigger sends the SEQ's playhead here on its next clock, at once if none runs; a poly cable's channel n, playhead n. It sets no value."};
+	return own;
+}
 inline void retip(engine::ParamQuantity* pq, const Tip& t) {
 	if (!pq)
 		return;
@@ -238,6 +257,14 @@ say "Next scene", never naming the one it goes to. */
 inline const char* variantStepName(int by) {
 	return by > 0 ? "Next variant" : "Previous variant";
 }
+/** A step jack's variant arrows with command held: this step alone, a
+plain click setting every step of the block the module stands in alike,
+since a block is most often wanted one way and a step apart is the rare
+case; nobody would guess it, so it is said. */
+inline const Gesture G_VARIANT_ONE = declare(On::Click, Mod::Command, Rank::Invented, RACK_MOD_CTRL_NAME "-click: this step alone");
+/** And on a SEQ's own pulse jack, which is no step: every SEQ touching it
+set alike, a stack of playheads over one block. */
+inline const Gesture G_VARIANT_SEQS = declare(On::Click, Mod::Command, Rank::Block, RACK_MOD_CTRL_NAME "-click: every SEQ beside alike");
 
 /** Where a step arrow goes: `by` along from item `at` of `n`, round the ends,
 the last's next the first and the first's previous the last, so no arrow
@@ -391,6 +418,22 @@ const char* const GATHER_ROW_CABLE_CHANNEL = "Cable %d, channel %d";
 const char* const GATHER_ROW_TRIGGER = "SEQ %d, trigger %d";
 /** A gathered row with nothing in it, a Poly's and a Mix's alike. */
 const char* const GATHER_EMPTY_ROW = "Empty.";
+/** A POLY row's own jack, which command reaches: the row alone, and an
+empty row's nought. */
+const char* const POLY_ROW_JACK = "This row alone, mono, whether or not it is left out of OUT.";
+const char* const POLY_ROW_JACK_EMPTY = "Nothing until a channel reaches this row.";
+/** A POLY row's own input: a cable there takes the row's place, its first
+channel, in OUT and in the row's own jack; the row it replaces then named
+by the cable, saying what it stands in for. */
+const char* const POLY_ROW_IN = "The first channel of a cable here takes the place of %s.";
+const char* const POLY_ROW_IN_PAST = "A cable here adds this row to OUT, any empty row before it at 0 V.";
+/** A row past those gathered, brought into OUT by a cable: its own, or a
+gap of nought before a later row's. */
+const char* const POLY_ROW_ADDED = "A channel of its own, past the rows the POLY gathers.";
+const char* const POLY_ROW_GAP = "An empty channel, held at nought so the rows after it keep their places.";
+const char* const POLY_ROW_IN_GAP = "A cable here takes this row's place in OUT.";
+const char* const POLY_ROW_CABLED = "Row %d's own cable";
+const char* const POLY_ROW_INSTEAD = "In place of %s.";
 /** A gathered row in the grey of a channel replaced (`REPLACED_RGB`): the
 CV it came from is fed by a Poly and has stopped following it, taken over by
 a drag or by a cable of its own. A Poly's and a Mix's alike, said by what took it over and which POLY

@@ -45,6 +45,8 @@ struct OfsQuantity : HintQuantity {
 const char* const GAIN_JACK = "Scales the gain: 10 V keeps it as set, 0 V leaves only the offset, and below 0 V inverts it.";
 const char* const GAIN_JACK_RANGE = "Scales the range: 10 V keeps it as set, 0 V closes it to one note, and below 0 V turns it over.";
 const char* const GAIN_JACK_SPREAD = "Scales the spread: 10 V keeps it as set, 0 V plays one note, and below 0 V turns the chord over.";
+const char* const IN_UNI = "UNI: 0 V to 10 V runs from the offset to the gain; below, the offset.";
+const char* const GAIN_JACK_UNI = "Opens the range from the offset: 10 V keeps it as set, 0 V shuts it onto the offset, and below 0 V turns it under the offset.";
 const char* const GAIN_JACK_SPAN = "Scales the span: 10 V keeps it as set, 0 V closes it onto the offset, and below 0 V turns it over.";
 const char* const OFS_JACK = "1V/oct, added to the transpose.";
 const char* const OFS_JACK_KEYS = "1V/oct, added to the transpose and snapped to the scale.";
@@ -57,6 +59,9 @@ whole volts on its own handle. */
 inline const Gesture G_LANE_GAIN_STEPS = declare(On::Drag, Mod::Shift, Rank::Known, RACK_MOD_SHIFT_NAME "-drag: gain by 0.1");
 inline const Gesture G_LANE_SPREAD_STEPS = declare(On::Drag, Mod::Shift, Rank::Known, RACK_MOD_SHIFT_NAME "-drag: spread by 0.1");
 inline const Gesture G_LANE_SPAN_STEPS = declare(On::Drag, Mod::Shift, Rank::Known, RACK_MOD_SHIFT_NAME "-drag: span by 0.1");
+/** In UNI the gain's handle reads volts, as the offset's does, and its
+shift piece says so: the same tenths of its fader, which are whole volts. */
+inline const Gesture G_LANE_GAIN_VOLTS = declare(On::Drag, Mod::Shift, Rank::Known, RACK_MOD_SHIFT_NAME "-drag: gain on whole volts");
 inline const Gesture G_LANE_OFFSET_VOLTS = declare(On::Drag, Mod::Shift, Rank::Known, RACK_MOD_SHIFT_NAME "-drag: offset on whole volts");
 /** In notes the shift piece names its lane's job, the range's or the
 transpose's, never the unit alone, as a QNT's transpose says the same. */
@@ -257,6 +262,9 @@ struct Atn final : Cartridge, Probe {
 		OFS_PARAM, // the red line's own height, minus one to one
 		GRAB_PARAM, // the arrow into IN, unlit nought and lit one (`grabSet`)
 		CLAMP_PARAM, // the diode: my jack held to my window, off by default (`held`)
+		UNI_PARAM, // the variant, BI nought and UNI one (`uniWork`)
+		OUT_VARIANT_PARAM, // the OUT jack's variant while a Seq walks me, its arrows' alone, a CV's (`stepJacks`)
+		IN_VARIANT_PARAM,  // and the IN jack's (`stepIns`)
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -317,8 +325,69 @@ struct Atn final : Cartridge, Probe {
 	is the edge, with no tolerance. Read at the wake (`prepare`). */
 	bool clampWork = false;
 	bool clampSet() { return params[CLAMP_PARAM].getValue() > 0.5f; }
+	/** The variant, UNI or BI. In UNI the offset is the floor and the gain's
+	own height the ceiling, the window running from one to the other and
+	turned over where the offset stands above it; a CV's full travel runs
+	floor to ceiling. That is BI exactly, at a gain of half the window either
+	side of its middle (`uniOf`), so the wake works the two numbers out once
+	and the window handed right, the clamp and the meter are the BI path
+	unchanged. A signal is unipolar: nought to ten volts at IN, the lit
+	arrow's or a Seq's ROUTE runs floor to ceiling, below nought stays on the
+	floor, and nothing in gives the floor, the offset, as BI's nothing gives
+	the offset, so switching a lone ATN, a router or an offset alone from BI
+	to UNI leaves it where it stood (`inOf`, `offsetAlone`). The
+	gain's jack opens the window from the floor, ten volts the whole of it and
+	nought shut onto the floor, as in BI nought leaves the offset alone; the
+	offset's jack moves the floor. Over a keyboard the floor and the ceiling
+	are notes, a volt the octave from C4 as the glass stands: the offset the
+	floor note, landed on the pattern as BI lands it, and x the top note, the
+	CVs walking the pattern's notes between (`shapeWith`). Over a roll or the
+	harmonic series x already grows up from the foot, the chord's lowest note
+	or the series' first line, so there BI is unipolar already and the arrows
+	are not offered (`uniMeans`); nor on an OUT Atn reading notes, whose
+	signal is a pitch and no nought to ten volts. */
+	bool uniSet() { return params[UNI_PARAM].getValue() > 0.5f; }
+	static bool uniMeans(int mode) { return mode != HELD_ROLL && mode != HELD_HARMONICS; }
+	bool uniWork = false, uniOfferedWork = true;
+	std::atomic<bool> uniNow{false}, uniOfferedNow{true};
+	int uniOffered() override { return relaxed(uniOfferedNow) ? 1 : 0; }
+	/** The window from `floor` to the ceiling a gain fader `x` makes with
+	the gain's jack at `f` of its whole, in volts, as BI's gain `g` either
+	side of the centre `centre`. */
+	static void uniOf(float x, float f, float floor, float& g, float& centre) {
+		g = (x - floor) * f / 2.f;
+		centre = floor + g;
+	}
+	/** The gain's jack as a share of its whole on channel `c`, as `gainAt`
+	reads it: one with no cable. */
+	float gainShare(int c) {
+		if (!gainCv.live())
+			return 1.f;
+		const int gn = inputs[VCA_INPUT].getChannels();
+		const float v = gn <= 1 ? gainCv.get() : c < gn ? inputs[VCA_INPUT].getVoltage(c) : 0.f;
+		return clamp(v / CV_VOLTS, -1.f, 1.f);
+	}
+	/** The BI gain and centre UNI plays on channel `c`, in volts: the floor
+	the offset fader and its jack make, glided, and the ceiling the gain
+	fader makes, glided, opened by its jack. */
+	void uniAt(int c, float& g, float& centre) {
+		const float floor = OfsCore::volts(onKeys(ofsSummed(ofsKnobFor(ofs.unitWork), c), ofs.unitWork, snapWork));
+		uniOf(gainHeld(gainKnobWake, notesWork), gainShare(c), floor, g, centre);
+		g = gainHeld(g, notesWork);
+	}
+	/** A signal as UNI reads it, on BI's line about the window's middle:
+	nought to ten volts its whole travel, below nought the floor. */
+	float inOf(float v) const { return uniWork ? 2.f * std::max(v, 0.f) - CV_VOLTS : v; }
+	/** What my jack gives with nothing in, `shift` the offset in force: the
+	offset itself, which in UNI is the floor, below the middle `shift` is
+	there. */
+	float offsetAlone(float shift) { return uniWork ? scaled(inOf(0.f), gainAt(0, false), shift) : shift; }
+	/** Randomize rolls the gain and the offset, never the arrow, which is
+	the parse, or the diode: what a rig is made of stands, what it plays is
+	rolled. */
+	bool rolled(int p) override { return p == GAIN_PARAM || p == OFS_PARAM; }
 	void windowOf(float g, float& lo, float& hi) {
-		if (notesWork)
+		if (notesWork && !uniWork)
 			noteSpan(g, snapWork, lo, hi);
 		else {
 			lo = -std::fabs(g);
@@ -339,7 +408,7 @@ struct Atn final : Cartridge, Probe {
 	// with no cable in it, so the count cannot be read back off the port
 	// and is kept here instead, for a Poly bundling me and for the glow.
 	int jackN = 1;
-	int channelsMeant(int jack) override { return jack == CV_OUTPUT ? jackN : 1; } // and the glow's
+	int channelsMeant(int jack) override { return jack == CV_OUTPUT ? stepWidth(jackN) : 1; } // and the glow's
 	std::atomic<bool> claimedNow{false}; // a reader walks the block I stand in
 	// The meter, a machine of its own (`AtnMeter`), held rather than been.
 	AtnMeter meter;
@@ -580,6 +649,20 @@ struct Atn final : Cartridge, Probe {
 	would have. */
 	Member* stripPoly = nullptr;
 	int stripAt = -1;
+	/** Whether a Seq walks me with none of its block between us: the member
+	whose row it wears to its right. The block is a run of neighbours, so it
+	is the one whose right neighbour that Seq does not walk. */
+	bool nearestWalked(const tree::Left& left) const {
+		for (int i = 0; i < nwalkers; i++) {
+			const Cartridge* r = dynamic_cast<const Cartridge*>(left.rig[place + 1]);
+			bool between = false;
+			for (int k = 0; r && k < r->nwalkers && !between; k++)
+				between = r->walkers[k] == walkers[i];
+			if (!between)
+				return true;
+		}
+		return false;
+	}
 	void parsed(const tree::Left& left, int pass) override {
 		Cartridge::parsed(left, pass);
 		// Every CV has promised its word in the first pass; nobody owing one,
@@ -592,11 +675,20 @@ struct Atn final : Cartridge, Probe {
 		// first pass: whether I stand in a rig with neither arrow drawn. An
 		// Atn to my right whose window slot finds me, or would, has taken my
 		// window's place: I am overridden, not standalone, and keep that look
-		// (`markUnread`).
+		// (`markUnread`). But an Atn's window slot past a Seq walking me, I
+		// its member nearest it, would never find me: were I a shaper, the
+		// Seq would wear me and the slot stop at it, and a Seq hands an Atn's
+		// window word to none of its block (`Seq::parsed`). Counting that
+		// word, ATN ATN SEQ ATN never settled: standalone, the word came and
+		// made me a shaper; a shaper, it did not, and made me standalone, a
+		// parse each.
 		if (pass == 2) {
 			const Sides& n = sides();
+			uint32_t would = wouldHear();
+			if (nearestWalked(left))
+				would &= ~tree::TOLD_ATN_WINDOW;
 			standaloneWanted = !grabSet() && !vcaParse && (n.left || n.right) && !canGrabWork &&
-			                   !((told() | wouldHear()) & (tree::TOLD_WINDOW | tree::TOLD_ATN_WINDOW));
+			                   !((told() | would) & (tree::TOLD_WINDOW | tree::TOLD_ATN_WINDOW));
 		}
 		if (pass != 0)
 			return;
@@ -732,6 +824,8 @@ struct Atn final : Cartridge, Probe {
 		configSwitch<WithHint<SwitchQuantity>>(GRAB_PARAM, 0.f, 1.f, 0.f, "Reach", {"", ""});
 		// The diode, off until lit: OUT held to the window (`held`).
 		configSwitch<WithHint<SwitchQuantity>>(CLAMP_PARAM, 0.f, 1.f, 0.f, "Clamp", {"Off", "On"});
+		// The variant, on the title's arrows: BI until chosen (`uniSet`).
+		configSwitch(UNI_PARAM, 0.f, 1.f, 0.f, "Variant", {"Bipolar", "Unipolar"});
 		configInput(IN_INPUT, "Signal");
 		configInput(VCA_INPUT, "Gain");
 		configInput(OFS_CV_INPUT, "Offset");
@@ -743,6 +837,15 @@ struct Atn final : Cartridge, Probe {
 		// gain's here, the offset's once a scale comes into reach.
 		retipIn(this, VCA_INPUT, {"Gain", GAIN_JACK});
 		configOutput(CV_OUTPUT, "Signal");
+		// A step's variants, a CV's, on offer only while a Seq walks me
+		// (`stepped`), router or step alike: OUT a trigger as a playhead
+		// lands, and IN lent to JUMP, the cable then setting nothing, so
+		// the step is my offset. Lending moves no parse: the cable is still
+		// in the jack, so the row stays the cabled one (`beforeParse`).
+		configSwitch(OUT_VARIANT_PARAM, 0.f, STEP_OUTS - 1, STEP_OUT, "Output variant", {"OUT", "TRG"});
+		stepJacks(CV_OUTPUT, OUT_VARIANT_PARAM);
+		configSwitch(IN_VARIANT_PARAM, 0.f, STEP_INS - 1, STEP_SET, "Input variant", {"SET", "JUMP"});
+		stepIns(IN_VARIANT_PARAM);
 	}
 
 	/** An Atn is two things by where it stands: how far a CV's travel
@@ -810,6 +913,11 @@ struct Atn final : Cartridge, Probe {
 		// Over a span of notes the number on the handle is semitones, which
 		// nothing else says: a bare "120" reads as nothing.
 		const std::string rangeSays = std::string(does) + (*does ? " " : "") + "The number on its handle is the range in semitones.";
+		// In UNI the gain is the range's top, a height, as the offset is its
+		// foot (`uniSet`).
+		const bool uni = relaxed(uniNow);
+		const std::string topSays = std::string(does) + (*does ? " " : "") + "UNI: the top of the range, which runs from the offset to here.";
+		const std::string topNoteSays = std::string(does) + (*does ? " " : "") + "UNI: the top note of the range, in semitones from C4.";
 		const bool lines = mode == HELD_DIVIDER, series = mode == HELD_HARMONICS, roll = mode == HELD_ROLL;
 		const bool sweeps = relaxed(sweepUi);
 		// Each lane's name, the jack under it named the same.
@@ -817,11 +925,13 @@ struct Atn final : Cartridge, Probe {
 		const char* ofsName = roll || notes ? "Transpose" : "Offset";
 		retipParam(this, GAIN_PARAM, {gainName,
 		           roll ? "Spreads the chord of the QNT's piano roll about its lowest note: x0 plays one note, x1 the chord as it is."
+		           : lines && uni ? "UNI: where the divider's range ends; it starts at the offset."
 		           : lines ? "How far the divider's range reaches either side of the offset: x1 reaches 10 V each way."
 		           : series ? "Stretches the harmonic series: x1 leaves it as it stands."
-		           : notes ? rangeSays.c_str() : does,
+		           : notes && uni ? topNoteSays.c_str()
+		           : notes ? rangeSays.c_str() : uni ? topSays.c_str() : does,
 		           laneSwept(notes ? Gestures{&G_LANE_RANGE_OCTAVES}
-		                     : laneGain(roll ? G_LANE_SPREAD_STEPS : lines || series ? G_LANE_SPAN_STEPS : G_LANE_GAIN_STEPS),
+		                     : laneGain(roll ? G_LANE_SPREAD_STEPS : uni ? G_LANE_GAIN_VOLTS : lines || series ? G_LANE_SPAN_STEPS : G_LANE_GAIN_STEPS),
 		                     sweeps,
 		                     roll ? G_LANE_SWEEP_SPREAD : lines || series ? G_LANE_SWEEP_SPAN
 		                     : notes ? G_LANE_SWEEP_RANGE : G_LANE_SWEEP_GAIN)});
@@ -831,11 +941,13 @@ struct Atn final : Cartridge, Probe {
 		// shift with command is the cents' stroke slower, said as the
 		// volts' finer is.
 		retipParam(this, OFS_PARAM, {ofsName,
-		           lines ? "The centre of the divider's range."
+		           lines && uni ? "UNI: where the divider's range starts."
+		           : lines ? "The centre of the divider's range."
 		           : series ? "Where the harmonic series starts, its fundamental."
 		           : overridden || outOnly ? unused
 		           : stepShapes && !(notes && !roll) ? "Moves the modules past the SEQ while its playhead stands here."
 		           : step && !stepShapes ? "A step of the SEQ: while the playhead stands here, it is added to what comes in at the SEQ's ROUTE."
+		           : notes && uni ? "UNI: the lowest note of the range, in semitones from C4; a drag lands on the scale's notes."
 		           : notes && !roll ? "A drag moves the notes only by intervals the scale holds, so they stay on it."
 		           : "",
 		           laneSwept(roll ? Gestures{&G_LANE_OCTAVES, &G_LANE_CENTS, &G_LANE_CENTS_SLOWER}
@@ -847,7 +959,7 @@ struct Atn final : Cartridge, Probe {
 		// right. `retip` writes both or neither, so the sentence is repeated
 		// here rather than dropped.
 		retipIn(this, VCA_INPUT, {roll ? "Spread" : lines || series ? "Span" : notes ? "Range" : "Gain",
-		        roll ? GAIN_JACK_SPREAD : lines || series ? GAIN_JACK_SPAN : notes ? GAIN_JACK_RANGE : GAIN_JACK});
+		        roll ? GAIN_JACK_SPREAD : uni ? GAIN_JACK_UNI : lines || series ? GAIN_JACK_SPAN : notes ? GAIN_JACK_RANGE : GAIN_JACK});
 		retipIn(this, OFS_CV_INPUT, {roll || notes ? "Transpose" : "Offset",
 		        roll ? OFS_JACK : notes ? OFS_JACK_KEYS : OFS_JACK_VOLTS});
 		// IN, alone and empty, by what OUT gives without it, the one thing an
@@ -860,7 +972,7 @@ struct Atn final : Cartridge, Probe {
 		// read here as the arrow would have it once the cable goes.
 		const bool canGrab = relaxed(canGrabNow), shapes = relaxed(shapesRightNow);
 		const bool crvRight = crv || relaxed(crvRightNow);
-		retipIn(this, IN_INPUT, {"Signal",
+		const char* inSays =
 		        alone && !vca ? "With nothing in, OUT gives the offset alone."
 		        : vca ? (step ? ""
 		               : grabSet() && canGrab ? "Its cable takes the place of the module to its left."
@@ -871,7 +983,9 @@ struct Atn final : Cartridge, Probe {
 		            ? (stepShapes ? "A cable here stops it shaping the modules past the SEQ."
 		               : crv      ? "A cable here stops it shaping the CRVs to its right."
 		                          : "A cable here stops it shaping the CVs to its right.")
-		            : ""});
+		            : "";
+		const std::string inUni = uni ? std::string(inSays) + (*inSays ? " " : "") + IN_UNI : inSays;
+		retipIn(this, IN_INPUT, stepInTip(stepInShown(), {"Signal", inUni.c_str()}));
 		// Both arrows are one control, Reach, and say the job as it stands
 		// as its value, never the widget, and where what the job points at
 		// is not there, the value says so. Taking the left with nothing
@@ -896,10 +1010,10 @@ struct Atn final : Cartridge, Probe {
 		// The diode says what lighting it does in every job, OUT held to the
 		// offset lane either side by the gain lane (`held`), each named as
 		// its caption names it now.
-		const std::string clampSays = string::f("Lit, OUT is held between the %s minus and plus the %s, even past the screen's edge.",
+		const std::string clampSays = uni ? std::string("Lit, OUT is held between the offset and the gain, even past the screen's edge.") : string::f("Lit, OUT is held between the %s minus and plus the %s, even past the screen's edge.",
 		                                        string::lowercase(ofsName).c_str(), string::lowercase(gainName).c_str());
 		retipParam(this, CLAMP_PARAM, {"Clamp", clampSays.c_str(), Gestures{&G_TOGGLE}});
-		retipOut(this, CV_OUTPUT, {"Signal"});
+		retipOut(this, CV_OUTPUT, stepOutTip(stepOutShown(), {"Signal"}));
 	}
 
 	/** The knob alone. */
@@ -952,7 +1066,14 @@ struct Atn final : Cartridge, Probe {
 	transposed and by whom. */
 	float ofsAmountIn(int u, const Scale& scale) { return ofsAmountOf(ofsKnob(), u, scale); }
 	/** The same as the engine plays it, the fader glided where it may be. */
-	float ofsPlayedIn(int u, const Scale& scale, int voice = 0) { return ofsAmountOf(ofsKnobFor(u), u, scale, voice); }
+	float ofsPlayedIn(int u, const Scale& scale, int voice = 0) {
+		if (uniWork) {
+			float g, centre;
+			uniAt(voice, g, centre);
+			return centre / (float)OfsCore::MAX_VOLTS;
+		}
+		return ofsAmountOf(ofsKnobFor(u), u, scale, voice);
+	}
 	/** `voice` the channel of a polyphonic cable in the offset's jack, so a
 	poly offset shifts each channel by its own voice as a poly gain scales
 	each by its own; a mono cable shifts them all alike. */
@@ -1005,6 +1126,46 @@ struct Atn final : Cartridge, Probe {
 	here, never by rounding the raw span, which says Gb4 where the CVs reach
 	F4. The CVs' jacks give what their windows say, so the span's ends are
 	named as they are. */
+	/** UNI's ceiling fader as the rig holds it, for the screens: boosted
+	in volts, a volt the octave from C4 at most ten over a keyboard. */
+	float uniTopSet() { return gainHeld(gainSet(), relaxed(notesNow)); }
+	/** The notes a UNI window over a keyboard ends on, `lo` and `hi` its
+	ends in volts from C4: the lowest note of the pattern at or over the
+	foot and the highest at or under the top, as the CVs walk them
+	(`Slots::windowNotes`), the one note nearest the foot where none is
+	between; no offset moves them after, the floor being the offset. */
+	void uniEnds(float lo, float hi, int& foot, int& top) {
+		const Scale scale = snapScale.load();
+		foot = wholeOf(lo * 12.f);
+		top = wholeOf(hi * 12.f);
+		if (!scale.any() || scale.spread)
+			return;
+		const int a = foot, b = top;
+		foot = noteAtOrAbove(a, scale);
+		top = noteAtOrBelow(b, scale);
+		if (top < foot)
+			foot = top = snapToScale(a, scale);
+		foot = degreeMoved(scale, foot);
+		top = degreeMoved(scale, top);
+	}
+	/** The notes the CVs' window ends on as the screens read it, in either
+	variant: the field's and the probe's. `down` where the travel runs from
+	the top down. */
+	void endsShown(int& foot, int& top, bool& down) {
+		if (relaxed(uniNow)) {
+			const float floor = clamp(ofsAmount(), -1.f, 1.f) * CV_VOLTS;
+			float g, centre;
+			uniOf(uniTopSet(), gainShare(0), floor, g, centre);
+			uniEnds(centre - std::fabs(g), centre + std::fabs(g), foot, top);
+			down = g < 0.f;
+			return;
+		}
+		float lo, hi;
+		const float g = clamp(gainInForce(), -CV_VOLTS, CV_VOLTS);
+		noteSpan(g, spanScale(), lo, hi);
+		spanEnds(lo, hi, foot, top);
+		down = g < 0.f;
+	}
 	void spanEnds(float lo, float hi, int& foot, int& top) {
 		const Scale scale = snapScale.load();
 		const int a = wholeOf(lo * 12.f), b = wholeOf(hi * 12.f);
@@ -1051,6 +1212,10 @@ struct Atn final : Cartridge, Probe {
 		// cents on a roll, volts otherwise, so an Atn before a Qnt gives at
 		// its jack what it shapes the CVs in. An Atn no block claims, walked
 		// by a Seq or standing alone, goes by its left.
+		// In UNI the window's middle, in volts whatever the unit, since
+		// the floor and the ceiling need not be whole semitones apart.
+		if (uniWork)
+			return OfsCore::volts(ofsPlayedIn(ofs.unitWork, snapWork, voice));
 		if (!heldYet && !(told() & (tree::TOLD_PITCH | tree::TOLD_PLAIN))) {
 			return ofs.shift(*winLeft, ofsAmountLeft(voice)) / 12.f;
 		}
@@ -1064,11 +1229,43 @@ struct Atn final : Cartridge, Probe {
 	float ofsAmountLeft(int voice = 0) {
 		// The scale as it stands, never a copy of it or of none: with no note
 		// on it the unit is volts and nothing is landed (`onKeys`).
-		return ofsPlayedIn(winLeft->musical() ? OfsCore::UNIT_SEMIS : OfsCore::UNIT_VOLTS, winLeft->scale, voice);
+		return ofsPlayedIn(leftUnit(), winLeft->scale, voice);
 	}
+	int leftUnit() const { return winLeft->musical() ? OfsCore::UNIT_SEMIS : OfsCore::UNIT_VOLTS; }
 	/** The top in force: the knob driven by the VCA jack, either side of
 	nought, so a Atn inverts a plain voltage and a scale alike. */
 	float gainInForce() { return clamp(driven(gainSet()), -GAIN_MAX, GAIN_MAX); }
+	/** A gain as the wake takes it: boosted to x10 in volts, but held at x1
+	over notes, as the handle, the field and the glass read it there, so a
+	knob boosted in volts, a typed 240 or a mapped knob never spans the CVs
+	past the keyboard they show. */
+	static float gainHeld(float g, bool notes) {
+		const float top = notes ? CV_VOLTS : GAIN_MAX;
+		return clamp(g, -top, top);
+	}
+	/** The gain on channel `c` of what I scale, whatever job I do: a poly
+	cable in the gain jack gives each channel its own, and a channel past its
+	last voice a gain of nought, Rack's convention, as the offset's jack gives
+	nought past its last; a mono cable, or none, the gain in force on every
+	channel. */
+	float gainAt(int c, bool notes) {
+		if (uniWork) {
+			float g, centre;
+			uniAt(c, g, centre);
+			return g;
+		}
+		const int gn = inputs[VCA_INPUT].getChannels();
+		if (!gainCv.live() || gn <= 1)
+			return gainWake;
+		return gainHeld(gained(gainKnobWake, c < gn ? inputs[VCA_INPUT].getVoltage(c) : 0.f), notes);
+	}
+	/** And the offset on channel `c`, in volts: a poly cable in the offset's
+	jack gives each channel its own, else `shift`, the offset in force. */
+	float shiftAt(int c, float shift) { return offsetsApart() && c > 0 ? ofsVolts(c) : shift; }
+	/** Whether the channels' offsets part: a poly cable in the offset's
+	jack, or in UNI in the gain's as well, whose window's middle moves with
+	its top (`uniAt`). */
+	bool offsetsApart() { return ofsCv.voices() > 1 || (uniWork && gainCv.voices() > 1); }
 
 	/** The meter: straight up to whatever arrives and back down over
 	`SHOW_FALL_SECONDS`, so a slow CV sits where it stands and an audio
@@ -1117,12 +1314,13 @@ struct Atn final : Cartridge, Probe {
 		// The offset lands on the output whole now, the gain having had its
 		// say before it, so the anchor is the offset itself.
 		if ((args.frame % CONTROL_PERIOD) == 0)
-			meter.mark(v, running() ? ofsVolts() : 0.f, args);
+			meter.mark(v, running() ? offsetAlone(ofsVolts()) : 0.f, args);
 		return Cartridge::everySample(args) || glided;
 	}
 
 
 	float gainWake = CV_VOLTS; // the top in force this wake
+	float gainBiWake = CV_VOLTS; // and as BI plays it, for a keyboard laying my range again (`shapeAfresh`)
 	void prepare(const Sealed& win, const ProcessArgs& args) override {
 		// The unit and the pattern first, and only then the offset: what a
 		// volt at the offset's jack is worth, and whether the sum lands on a
@@ -1156,7 +1354,10 @@ struct Atn final : Cartridge, Probe {
 		// `shape` and `publishJack` go by, and whether the gain glides.
 		jobWork = jobOf();
 		gainKnobWake = gainGlides(notesWork, modeWork) ? gainGlide.played(gainSet()) : gainSet();
-		gainWake = clamp(driven(gainKnobWake), -GAIN_MAX, GAIN_MAX);
+		gainBiWake = gainHeld(driven(gainKnobWake), notesWork);
+		uniOfferedWork = uniMeans(modeWork);
+		uniWork = uniSet() && uniOfferedWork;
+		gainWake = uniWork ? gainAt(0, false) : gainBiWake;
 		clampWork = clampSet();
 		const uint32_t t = told();
 		byAtnWork = (t & tree::TOLD_ATN_WINDOW) != 0;
@@ -1166,7 +1367,29 @@ struct Atn final : Cartridge, Probe {
 		// its mode, are not in play by the parse's word alone.
 		aloneWork = standsAlone();
 		markUnread(jobWork == JOB_SHAPER && !usedNow() && !aloneWork);
+		// The range a keyboard further right lays again, worked out where
+		// everything it is made of is (`afreshOf`), and counted when it
+		// moves, so the window I hand on says so (`Mapping::atnAfresh`):
+		// once a keyboard has asked for it, and never before. The first
+		// count after the ask moves the window whatever the range did, so
+		// a move on the wake that asked is never lost.
+		if (afreshAsked) {
+			Mapping afresh;
+			afreshOf(afresh);
+			afresh.atnAfresh = 0;
+			if (afresh != afreshKept || !afreshCounted) {
+				afreshKept = afresh;
+				afreshMoves++;
+				afreshCounted = true;
+			}
+		}
 	}
+	/** The range last laid afresh and how many times it has moved, the count
+	the windows I shape carry; whether a keyboard has asked for it, and
+	whether it has been counted since. */
+	Mapping afreshKept;
+	uint32_t afreshMoves = 0;
+	bool afreshAsked = false, afreshCounted = false;
 	/** Alone: no module of ours stands beside me, nothing holds me and I
 	hold nothing, so I am a standalone module and look it, in the yellow
 	every lone module shares. Grey is for an Atn bonded into a rig that
@@ -1202,6 +1425,8 @@ struct Atn final : Cartridge, Probe {
 		ofs.publish();
 		snapScale.store(snapWork);
 		notesNow.store(notesWork, std::memory_order_relaxed);
+		uniNow.store(uniWork, std::memory_order_relaxed);
+		uniOfferedNow.store(uniOfferedWork, std::memory_order_relaxed);
 		modeNow.store(modeWork, std::memory_order_relaxed);
 		takenColNow.store(outParse ? outColWork : -1, std::memory_order_relaxed);
 		fedColNow.store(fedColWork, std::memory_order_relaxed);
@@ -1301,8 +1526,9 @@ struct Atn final : Cartridge, Probe {
 			// the playhead has left.
 			jackN = 1;
 			outputs[CV_OUTPUT].setChannels(1);
-			put(0, running() ? ofsVolts() : 0.f);
+			put(0, running() ? offsetAlone(ofsVolts()) : 0.f);
 		}
+		stepJackWrites();
 	}
 	/** My jack as a step of a Seq's block: my own cable, and the router where
 	it is routed to me, at my top, every voice of either, a mono one held
@@ -1317,25 +1543,38 @@ struct Atn final : Cartridge, Probe {
 			const float own = cv.live() ? cv.getVoice(c) : 0.f;
 			// No rails (Signal.hpp): a cable from my jack back into the Seq's
 			// ROUTE is a loop, and a loop at a gain over one climbs until `sane`.
-			put(c, scaled(own + r, gainWake, shift));
+			put(c, scaled(inOf(own + r), gainAt(c, notesWork), shiftAt(c, shift)));
 		}
 	}
 	/** The window I hand my right, boost and all: an Atn at x1.84 makes the
 	CVs past it reach 18.4 V, since nothing holds a jack to rails. */
-	void shape(Mapping& m) override { shapeWith(m, ofsAmountWork()); }
+	void shape(Mapping& m) override { shapeWith(m, ofsAmountWork(), gainWake); }
 	/** The same, as though no scale arrived from my left, the bar not yet
 	landed on any keyboard: what a keyboard of the same lane further right
-	lays again on its own keys (`Qnt::shape`). */
-	void shapeAfresh(Mapping& m) override { shapeWith(m, ofsSummed(ofsKnobFor(ofs.unitWork))); }
-	void shapeWith(Mapping& m, float amount) {
+	lays again on its own keys (`Qnt::shape`), which from then on is
+	counted at my every wake (`prepare`). */
+	void shapeAfresh(Mapping& m) override {
+		afreshAsked = true;
+		afreshOf(m);
+	}
+	void afreshOf(Mapping& m) {
+		// In UNI the floor and the top are notes where they stand, nothing
+		// for a keyboard further right to lay again.
+		if (uniWork)
+			shape(m);
+		else
+			shapeWith(m, ofsSummed(ofsKnobFor(ofs.unitWork)), gainBiWake);
+	}
+	void shapeWith(Mapping& m, float amount, float top) {
 		// The Atn that set the range, for a keyboard of the same lane further
 		// right to lay it again on its own keys (`Qnt::shape`).
 		m.atnNode = this;
+		m.atnAfresh = afreshMoves;
 		if (modeWork == HELD_ROLL) {
 			// The window as an Atn at x1 leaves it, and the chord scaled
 			// about its lowest note and moved by the cents (`Slots::rollVolts`).
 			shapeAtn(m, CV_VOLTS);
-			m.rollGain = gainWake / CV_VOLTS;
+			m.rollGain = top / CV_VOLTS;
 			m.rollCents = OfsCore::cents(amount);
 			return;
 		}
@@ -1346,24 +1585,34 @@ struct Atn final : Cartridge, Probe {
 			// series starts at the offset, scaled by x over ten, so a fresh
 			// Atn at x10 leaves it as it stands and x5 brings its octaves to
 			// half a volt; `Divider`.
-			shapeAtn(m, gainWake);
+			shapeAtn(m, top);
 			m.preShift += OfsCore::volts(amount);
-			m.divOrigin = OfsCore::volts(amount) - std::fabs(gainWake);
-			m.divGain = 2.f * gainWake / CV_VOLTS;
+			m.divOrigin = OfsCore::volts(amount) - std::fabs(top);
+			m.divGain = 2.f * top / CV_VOLTS;
 			m.divCentre = OfsCore::volts(amount);
-			m.divScale = gainWake / CV_VOLTS;
+			m.divScale = top / CV_VOLTS;
+			return;
+		}
+		if (uniWork) {
+			// Floor to ceiling as they stand, in volts or, over a keyboard,
+			// a volt the octave from C4: a span of notes already, which no
+			// keyboard lays again, the CVs walking the pattern's notes
+			// between (`Slots::windowNotes`), with no shift after the snap.
+			shapeAtn(m, top);
+			m.preShift += OfsCore::volts(amount);
+			m.spanned = notesWork;
 			return;
 		}
 		if (plainHeld()) {
 			// Volts, the scale left on for what stands further right.
-			shapeAtn(m, gainWake);
+			shapeAtn(m, top);
 			m.preShift += OfsCore::volts(amount);
 			return;
 		}
 		if (m.quantized())
-			shapeAtnNotes(m, gainWake);
+			shapeAtnNotes(m, top);
 		else
-			shapeAtn(m, gainWake);
+			shapeAtn(m, top);
 		ofs.shape(m, amount);
 	}
 	/** A reader's step, handed the reader's cable: multiply, then add, the
@@ -1376,11 +1625,18 @@ struct Atn final : Cartridge, Probe {
 	the unit the lane says, whatever the gain is doing; the order is chosen on
 	its own merits. */
 	float act(Signal& s, int color, int* value) override {
-		const float amount = ofsAmountLeft();
+		// A pitch passes the gain untouched in either variant, so in UNI it
+		// is moved by the offset itself, the floor, never the window's middle.
+		const bool pitchUni = uniWork && s.present && !s.voltage();
+		const float amount = pitchUni ? ofsAmountOf(ofsKnobFor(leftUnit()), leftUnit(), winLeft->scale) : ofsAmountLeft();
 		// An Ofs with nothing arriving is a source and puts its offset on its
 		// jack; an Atn is not, and never was, so what the offset does to an
 		// absent signal is not allowed to become one.
 		const bool arrived = s.present;
+		// UNI's signal moved onto BI's line, its window left as it came, so
+		// the window the step hands on runs floor to ceiling (`inOf`).
+		if (uniWork && s.voltage())
+			s.setVolts(inOf(s.voltsNow()), s.color, s.map);
 		rangeStage(s, gainWake);
 		const float out = ofs.act(s, *winLeft, amount);
 		return arrived ? out : 0.f;
@@ -1411,24 +1667,13 @@ struct Atn final : Cartridge, Probe {
 			colorWork = 0;
 			actingWork = true;
 			// A VCA takes whatever arrives: a poly cable comes out poly, every
-			// channel scaled by the top. A poly cable in the VCA jack gives
-			// every channel its own gain, which is a poly VCA proper; a mono
-			// one drives them all together. The offset's jack the same.
+			// channel scaled by the top, a poly VCA proper where the gain's
+			// or the offset's jack is poly too (`gainAt`, `shiftAt`).
 			const int nc = std::max(1, inN());
-			const int gn = inputs[VCA_INPUT].getChannels();
-			const bool polyOfs = ofsCv.voices() > 1;
 			jackN = nc;
 			outputs[CV_OUTPUT].setChannels(nc);
-			for (int c = 0; c < nc; c++) {
-				// A poly cable in the gain jack gives every channel its own
-				// gain.
-				const float g = gainCv.live() && gn > 1
-				                    ? clamp(gained(gainKnobWake, inputs[VCA_INPUT].getVoltage(std::min(c, gn - 1))),
-				                            -GAIN_MAX, GAIN_MAX)
-				                    : gainWake;
-				const float s = polyOfs && c > 0 ? ofsVolts(c) : shift;
-				put(c, scaled(inV(c), g, s));
-			}
+			for (int c = 0; c < nc; c++)
+				put(c, scaled(inOf(inV(c)), gainAt(c, notesWork), shiftAt(c, shift)));
 			return;
 		}
 		if (!claimedByReader())
@@ -1445,7 +1690,7 @@ struct Atn final : Cartridge, Probe {
 		// The offset alone where a cable is waiting on the output, the input
 		// being presumed nought; and nought where I am nobody's processor,
 		// which is what `running` says.
-		put(0, running() ? shift : 0.f);
+		put(0, running() ? offsetAlone(shift) : 0.f);
 	}
 	/** What my meter shows: what my jack carries, a lane a channel of it,
 	not a poly jack's loudest voice alone. Returns how many, one at the least.
@@ -1459,11 +1704,11 @@ struct Atn final : Cartridge, Probe {
 			return 1;
 		const bool signal = outParse || (claimedByReader() && (cv.live() || routed.any())) || isVca();
 		if (!signal) {
-			v[0] = ofsVolts();
+			v[0] = offsetAlone(ofsVolts());
 			return 1;
 		}
 		if (jackN <= 1) {
-			v[0] = sane(outParse || claimedByReader() ? jackV[0] : scaled(cv.get(), gainWake, ofsVolts()));
+			v[0] = sane(outParse || claimedByReader() ? jackV[0] : scaled(inOf(cv.get()), gainWake, ofsVolts()));
 			return 1;
 		}
 		const int n = std::min(jackN, (int)PORT_MAX_CHANNELS);
@@ -1519,11 +1764,14 @@ struct Atn final : Cartridge, Probe {
 		for (int c = 1; c < o.voices; c++)
 			o.voice[c] = jackV[c];
 	}
+	/** Either wake writes my jack as OUT has it, and then the variant says
+	whether that is what the jack carries (`stepJackWrites`). */
 	void evaluate(const ProcessArgs& args) override {
 		if (outParse)
-			outEvaluate();
+			outEvaluate(args);
 		else
 			Cartridge::evaluate(args);
+		stepJackWrites();
 	}
 	/** The colour of what I read, for my screen and for a gatherer of me, a
 	Seq's own; minus one for none. */
@@ -1563,7 +1811,7 @@ struct Atn final : Cartridge, Probe {
 	offset transposes it along the pattern as an offset after a Qnt does
 	(`shiftAfterSnap`), so x1 and nought give the very note that came in. */
 	bool stripEmptyWork = false;
-	void outEvaluate() {
+	void outEvaluate(const ProcessArgs& args) {
 		// A strip reads its Poly, whatever strip stands between. A cable in
 		// IN is no business of this wake: it takes me out of this rig
 		// (`beforeParse`), and until the parse it asks for has run I read
@@ -1582,7 +1830,10 @@ struct Atn final : Cartridge, Probe {
 		// In notes the gain lands each note on the pattern: the setting
 		// itself, never a glide through the notes between.
 		gainKnobWake = notes ? gainSet() : gainGlide.played(gainSet());
-		gainWake = clamp(driven(gainKnobWake), -GAIN_MAX, GAIN_MAX);
+		gainBiWake = gainHeld(driven(gainKnobWake), notes);
+		uniOfferedWork = !notes;
+		uniWork = uniSet() && uniOfferedWork;
+		gainWake = uniWork ? gainAt(0, false) : gainBiWake;
 		clampWork = clampSet();
 		fedColWork = -1;
 		byAtnWork = false;
@@ -1592,10 +1843,7 @@ struct Atn final : Cartridge, Probe {
 		// nothing reads is, never the yellow of a lone module.
 		aloneWork = standsAlone();
 		markUnread(!src && !usedNow() && !claimedByReader() && !aloneWork);
-		heldNow = hoveredNow = false;
-		touched.store(false, std::memory_order_relaxed);
-		hovered.store(false, std::memory_order_relaxed);
-		holdUntil = hoverUntil = -1;
+		takeHand(args);
 		float in[PORT_MAX_CHANNELS] = {};
 		int n = 1;
 		stripEmptyWork = false;
@@ -1616,10 +1864,10 @@ struct Atn final : Cartridge, Probe {
 			}
 			n = std::min(n, (int)PORT_MAX_CHANNELS);
 		}
-		const float amount = ofsAmountLeft();
-		const int semis = OfsCore::semis(amount);
-		const float shift = OfsCore::volts(amount);
-		const float centre = notes ? (float)semis / 12.f : shift;
+		// The offsets part only past the first channel, so one channel
+		// never asks.
+		const bool polyOfs = n > 1 && offsetsApart();
+		const float amountOne = ofsAmountLeft();
 		jackN = n;
 		outputs[CV_OUTPUT].setChannels(n);
 		// A strip past the Poly's last channel is idle, rather than
@@ -1629,18 +1877,24 @@ struct Atn final : Cartridge, Probe {
 		for (int c = 0; c < n && stripEmptyWork; c++)
 			put(c, 0.f);
 		for (int c = 0; c < n && !stripEmptyWork; c++) {
+			// Each channel at its own gain and offset where their jacks are
+			// poly, as a VCA's (`gainAt`, `shiftAt`).
+			const float amount = polyOfs && c > 0 ? ofsAmountLeft(c) : amountOne;
+			const int semis = OfsCore::semis(amount);
+			const float centre = notes ? (float)semis / 12.f : OfsCore::volts(amount);
+			const float g = gainAt(c, notes);
 			const float v = in[c];
 			int k = 0;
 			if (notes && noteOfJack(v, winLeft->scale, k)) {
 				// The gain about C4, landed on the pattern; x1 is the note
 				// itself, an integer untouched.
-				if (gainWake != CV_VOLTS)
-					k = nearestInScale((float)k * gainWake / CV_VOLTS, winLeft->scale);
+				if (g != CV_VOLTS)
+					k = nearestInScale((float)k * g / CV_VOLTS, winLeft->scale);
 				const int moved = shiftAfterSnap(winLeft->scale, k, semis);
-				put(c, held(winLeft->scale.tunedVolts(moved), gainWake, centre));
+				put(c, held(winLeft->scale.tunedVolts(moved), g, centre));
 			}
 			else
-				put(c, scaled(v, gainWake, centre));
+				put(c, scaled(inOf(v), g, centre));
 		}
 		outColWork = !src ? -1
 		             : stripPoly ? (stripEmptyWork ? -1 : stripPoly->feedColor(stripAt))
@@ -1656,9 +1910,14 @@ struct Atn final : Cartridge, Probe {
 	int dimmedOut() override { return relaxed(claimedNow) && !liveNow() ? 1 : 0; }
 	bool spanOut(bool& notes, int& foot, int& top) override {
 		notes = relaxed(notesNow);
-		float lo, hi;
-		noteSpan(gainInForce(), spanScale(), lo, hi);
-		spanEnds(lo, hi, foot, top);
+		bool down;
+		if (relaxed(uniNow))
+			endsShown(foot, top, down);
+		else {
+			float lo, hi;
+			noteSpan(gainInForce(), spanScale(), lo, hi);
+			spanEnds(lo, hi, foot, top);
+		}
 		return true;
 	}
 	bool meterOut(float& level, float& anchor, int lane) override {

@@ -647,11 +647,14 @@ struct Writer : Walk {
 	}
 	/** A KEEP bound to the last pulse, inside its window: the step it landed
 	from (`preStood`) read as `place`, and the landing made again from
-	there. */
-	void keepPulse(int64_t place, int64_t frame) {
+	there, against `stop`, ONCE's stop in the block or the direction as it
+	now is: against the old cycle's, a pass reshaped longer was spent short
+	of its end on a step it never stood on. */
+	void keepPulse(int64_t place, int64_t frame, int64_t stop) {
 		if (!open(frame))
 			return relocate(place, KEEP, frame);
 		pre.keepAt(place, openFrame - 1); // the step it stood in as the pulse came (`stoodAt`)
+		pre.stop = stop;
 		redecide(frame);
 	}
 

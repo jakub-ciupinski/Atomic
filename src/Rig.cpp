@@ -277,10 +277,7 @@ std::string askDialog(osdialog_file_action action, const std::string& dir, const
 		return std::string();
 	std::string path = answer;
 	std::free(answer);
-#if defined ARCH_WIN
-	std::replace(path.begin(), path.end(), '\\', '/');
-#endif
-	return path;
+	return forwardSlashed(path);
 }
 /** Whether `path` is `dir` or stands anywhere inside it. */
 bool within(const std::string& path, const std::string& dir) {
@@ -373,17 +370,28 @@ void sceneIntoParams(json_t* mJ, json_t* valuesJ) {
 is built from its JSON, which holds the module's own: a load is the scene it
 shows, BLEP and Oversampling as much as the knobs. A scene stored before the
 settings were stops at the params and leaves the module's own. */
-void sceneIntoSettings(Module* m, json_t* valuesJ) {
+void sceneIntoSettings(Module* m, json_t* valuesJ, int layout) {
 	Member* rm = sceneMember(m);
 	if (!rm || !json_is_array(valuesJ))
 		return;
-	const size_t n = sceneValues(m, rm);
-	for (size_t i = m->params.size(); i < n; i++) {
-		json_t* vJ = json_array_get(valuesJ, i);
-		if (json_is_number(vJ))
-			setSceneValue(m, rm, i, (float)json_number_value(vJ));
-	}
+	// Read from the layout the file was saved in (`layouts::sceneFrom`), a
+	// value no number left out.
+	std::vector<float> vs;
+	size_t k;
+	json_t* vJ;
+	json_array_foreach(valuesJ, k, vJ) vs.push_back(json_is_number(vJ) ? (float)json_number_value(vJ) : NAN);
+	layouts::sceneFrom(layout, vs);
+	const size_t n = std::min(sceneValues(m, rm), vs.size());
+	for (size_t i = m->params.size(); i < n; i++)
+		if (!std::isnan(vs[i]))
+			setSceneValue(m, rm, i, vs[i]);
 }
+
+/** The note of RIG `id` set to `text`, an open sheet following it, for its
+undo (`NoteChange`); and the edit of an open sheet on it pushed as its own
+step of undo, the sheet staying open (`NoteSheet::keep`). Below the sheet. */
+void noteSet(int64_t id, const std::string& text);
+void noteKept(int64_t id);
 
 /** One step of undo for everything a RIG holds that Rack's own history does
 not: the scenes, the scene showing and the rig file. A load pushes one after
@@ -405,10 +413,21 @@ struct RigChange : history::ModuleAction {
 	void redo() override { put(newJ); }
 };
 
+/** The rig's note, as a step of undo: its words before an edit and after,
+and nothing else of the RIG, so it never spans a change to the scenes made
+while the note was open. */
+struct NoteChange : history::ModuleAction {
+	std::string from, to;
+	void undo() override { noteSet(moduleId, from); }
+	void redo() override { noteSet(moduleId, to); }
+};
+
 /** The RIG's state as it was, `oldJ`, and as it is now, a step of undo
 named `name`, to push alone or into a ComplexAction; `oldJ` is the step's to
-keep. */
+keep. A note being written on this RIG is its own step first (`noteKept`),
+so the two stand on the history in the order they were made. */
 RigChange* rigChange(Rig* rig, json_t* oldJ, const char* name) {
+	noteKept(rig->id);
 	RigChange* c = new RigChange;
 	c->name = name;
 	c->moduleId = rig->id;
@@ -977,13 +996,10 @@ struct NoteSheet : Widget {
 	// whatever took the press once its handlers are done, which is the
 	// button and not the field.
 	bool take = false;
-	std::string from;
-	json_t* fromJ = nullptr; // the RIG's state as it opened, for the step of undo
+	std::string from; // the note as it opened, or as it was last kept
 	ZoomWidget* zoom = nullptr;
 	NoteField* field = nullptr;
 	~NoteSheet() {
-		if (fromJ)
-			json_decref(fromJ);
 		if (noteOpen == this)
 			noteOpen = nullptr;
 		if (notePeek == this)
@@ -997,16 +1013,26 @@ struct NoteSheet : Widget {
 		Widget::step();
 	}
 	bool peekWanted();
+	/** The edit so far, if there is one, pushed as one step of undo, the note
+	written on from there. */
+	void keep() {
+		Rig* r = rigOf(id);
+		if (peek || !r || r->note == from)
+			return;
+		NoteChange* c = new NoteChange;
+		c->name = "edit rig note";
+		c->moduleId = id;
+		c->from = from;
+		c->to = r->note;
+		from = r->note;
+		APP->history->push(c);
+	}
 	/** Gone, the edit, if there was one, pushed as one step of undo. */
 	void close() {
 		if (!visible)
 			return;
 		visible = false;
-		Rig* r = rigOf(id);
-		if (!peek && r && r->note != from) {
-			pushRigChange(r, fromJ, "edit rig note");
-			fromJ = nullptr;
-		}
+		keep();
 		requestDelete();
 	}
 	// Written, it takes the hand as any opaque widget does; read, none.
@@ -1063,10 +1089,8 @@ NoteSheet* openNote(Rig* rig, bool peek) {
 	NoteSheet* s = new NoteSheet;
 	s->id = rig->id;
 	s->peek = peek;
-	if (!peek) {
+	if (!peek)
 		s->from = rig->note;
-		s->fromJ = rig->stateJson();
-	}
 	s->zoom = new ZoomWidget;
 	s->addChild(s->zoom);
 	NoteGlass* glass = new NoteGlass;
@@ -1090,6 +1114,20 @@ NoteSheet* openNote(Rig* rig, bool peek) {
 	APP->scene->addChild(s);
 	s->take = !peek;
 	return s;
+}
+void noteSet(int64_t id, const std::string& text) {
+	Rig* r = rigOf(id);
+	if (!r)
+		return;
+	r->note = text;
+	if (noteOpen && noteOpen->id == id) {
+		noteOpen->from = text;
+		noteOpen->field->setText(text);
+	}
+}
+void noteKept(int64_t id) {
+	if (noteOpen && noteOpen->id == id)
+		noteOpen->keep();
 }
 /** Open the note of `rig` to write in, or, open already, close it. */
 void toggleNote(Rig* rig) {
@@ -1147,16 +1185,20 @@ struct RigWidget : MemberWidget {
 		if (!rig || rig->sceneCount() >= MAX_SCENES)
 			return;
 		json_t* oldJ = rig->stateJson();
-		rig->insertScene(rig->shownForUi(), moleculeModules());
-		pushChange(oldJ, "insert scene");
+		if (rig->insertScene(rig->shownForUi(), moleculeModules()) >= 0)
+			pushChange(oldJ, "insert scene");
+		else
+			json_decref(oldJ);
 	}
 	/** REPLACE: the molecule written over the scene showing, one step of undo. */
 	void replace() {
 		if (!rig || rig->sceneCount() == 0)
 			return;
 		json_t* oldJ = rig->stateJson();
-		rig->storeScene(rig->shownForUi(), moleculeModules());
-		pushChange(oldJ, "replace scene");
+		if (rig->storeScene(rig->shownForUi(), moleculeModules()))
+			pushChange(oldJ, "replace scene");
+		else
+			json_decref(oldJ);
 	}
 	/** A step of undo for a scene's recall, its params and scene settings
 	put back, into `h`. */
@@ -1385,6 +1427,7 @@ struct RigWidget : MemberWidget {
 	json_t* rigJson() {
 		const std::vector<ModuleWidget*> w = molecule();
 		json_t* rootJ = json_object();
+		json_object_set_new(rootJ, "layout", json_integer(SAVE_LAYOUT));
 		json_t* modulesJ = json_array();
 		std::set<int64_t> ids;
 		const float x0 = w.empty() ? 0.f : w[0]->box.pos.x;
@@ -1448,6 +1491,17 @@ struct RigWidget : MemberWidget {
 		for (ModuleWidget* mw : w)
 			out.push_back(kindOf(mw));
 		return out;
+	}
+	/** The ids a roster names and `w` does not hold, each to the id of the
+	module of `w` standing in its place, where that is of its kind; an id
+	that stands, or a place with another kind or none, is left out. */
+	static std::map<int64_t, int64_t> copiedIds(const Rig::Roster& held, const std::vector<ModuleWidget*>& w) {
+		const std::set<int64_t> here = idsOf(w);
+		std::map<int64_t, int64_t> to;
+		for (size_t k = 0; k < held.size() && k < w.size(); k++)
+			if (!here.count(held[k].first) && held[k].second == kindOf(w[k]))
+				to[held[k].first] = w[k]->module->id;
+		return to;
 	}
 	static std::set<int64_t> idsOf(const std::vector<ModuleWidget*>& w) {
 		std::set<int64_t> out;
@@ -1551,7 +1605,7 @@ struct RigWidget : MemberWidget {
 					heldData.push_back(text ? text : "");
 					free(text);
 				}
-				heldScenes = scenesFromJson(json_object_get(rootJ, "scenes"), &place);
+				heldScenes = scenesFromJson(json_object_get(rootJ, "scenes"), &place, layoutOf(rootJ));
 				heldNote = Rig::noteOf(rootJ);
 				heldRead = true;
 				json_decref(rootJ);
@@ -1853,7 +1907,7 @@ struct RigWidget : MemberWidget {
 			catch (Exception& e) {
 				WARN("RIG: %s", e.what());
 			}
-			sceneIntoSettings(m, valuesJ);
+			sceneIntoSettings(m, valuesJ, layoutOf(rootJ));
 			json_decref(copyJ);
 			t.lap(BUILD);
 			APP->engine->addModule(m);
@@ -1920,6 +1974,7 @@ struct RigWidget : MemberWidget {
 		// The scenes, their ids turned into the new modules', the file, and
 		// the rig's note, none where the file has none.
 		json_t* stateJ = json_object();
+		json_object_set_new(stateJ, "layout", json_integer(layoutOf(rootJ)));
 		json_object_set(stateJ, "scenes", json_object_get(rootJ, "scenes") ? json_object_get(rootJ, "scenes") : json_array());
 		json_object_set_new(stateJ, "scene", json_integer(json_integer_value(json_object_get(rootJ, "scene"))));
 		json_object_set_new(stateJ, "file", json_string(path.c_str()));
@@ -2022,6 +2077,40 @@ struct RigWidget : MemberWidget {
 				if (o->module)
 					rig->live.insert(o->module->id);
 			rig->liveKnown = true;
+			const std::vector<ModuleWidget*> w = molecule();
+			rig->roster.clear();
+			for (ModuleWidget* mw : w)
+				rig->roster.push_back({mw->module->id, kindOf(mw)});
+			// Built from JSON naming modules none of mine has (a duplicate, a
+			// paste, an import), my scenes find my own on the first frame, by
+			// place and kind, as a rig file's do.
+			if (rig->rekeyDue) {
+				rig->rekeyDue = false;
+				const std::map<int64_t, int64_t> to = copiedIds(rig->heldRoster, w);
+				if (!to.empty())
+					rig->rekey(to);
+			}
+			// Scenes saved in an older layout take its steps once their
+			// modules have taken their own (Layouts.hpp).
+			if (rig->scenesLayout < SAVE_LAYOUT) {
+				std::vector<Module*> placed;
+				for (ModuleWidget* mw : w)
+					placed.push_back(mw->module);
+				rig->upgradeScenes(placed, [](Module* m, layouts::Around& a) {
+					Member* rm = dynamic_cast<Member*>(m);
+					if (!rm)
+						return true;
+					a = rm->around();
+					// One bypassed is left out of its rig and may never say
+					// where it stands: taken as standing in no block, rather
+					// than holding every other's values for it.
+					if (m->isBypassed()) {
+						a.member = std::max(a.member, 0);
+						return true;
+					}
+					return !rm->olderSave && a.member >= 0;
+				});
+			}
 			rig->sceneRGB.store(cableColorIn(module, Rig::SCENE_INPUT), std::memory_order_relaxed);
 			// A place shown, a rig loaded or saved, at once; else now and
 			// then, the disk being read.

@@ -15,6 +15,13 @@ using namespace rack;
 extern Plugin* pluginInstance;
 /** The manual links, kept in the panels' mode (plugin.cpp). */
 void keepManualMode();
+/** A film that teaches a module, its link starting at the module's own
+chapter, `from` saying where ("from 1:19"), empty from the start
+(Manual.cpp, which keeps every film in one table). */
+struct FilmLink {
+	std::string title, url, from;
+};
+std::vector<FilmLink> filmsFor(const std::string& slug);
 
 /** A value the audio thread publishes, read the one way everything reads
 one: relaxed, the value a frame late at worst and never torn. */

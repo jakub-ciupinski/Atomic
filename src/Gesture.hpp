@@ -284,6 +284,31 @@ inline void foldTyped(ParamWidget* pw, GestureChanges& g) {
 	g.push("change " + (pq ? pq->getLabel() : std::string("value")));
 }
 
+/** A quantity whose typed text moves a switch beside its value, a SEQ's
+slew time lighting its lamp: as the text is read it notes in `typed` the
+value and the switch as they stood, and the widget the value belongs to
+folds them into one undo on its next step (`foldTypedSwitch`). */
+struct TypedSwitch {
+	GestureChanges typed;
+};
+/** The text typed into `pw`'s field and the switch it moved as one undo:
+Rack pushes its own step for the value after the text is read, and only
+where the value moved, so that step is taken back only then (an older one
+on top would be some other change) and the whole pushed again with the
+switch's; a switch put out with the value unmoved, which Rack records
+nothing for, is a step of its own. */
+inline void foldTypedSwitch(ParamWidget* pw) {
+	engine::ParamQuantity* pq = pw ? pw->getParamQuantity() : nullptr;
+	TypedSwitch* q = dynamic_cast<TypedSwitch*>(pq);
+	if (!q || q->typed.was.empty())
+		return;
+	for (const GestureChanges::Was& w : q->typed.was)
+		if (w.module.id == pw->module->id && w.param == pw->paramId && w.value != pq->getValue())
+			if (history::Action* a = takeTypedChange(pw))
+				delete a;
+	q->typed.push("change " + pq->getLabel());
+}
+
 /** A rate's mode changed by the hand (`RateMode`), as a step of undo:
 Rack's ParamChange for the one thing beside a rate's value that says how
 it moves. */

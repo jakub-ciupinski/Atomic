@@ -61,6 +61,14 @@ struct Gap : Module, Bonder {
 	enum LightId { LIGHTS_LEN };
 
 	Gap() { config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN); }
+	/** Made from a patch, a rig or a paste rather than placed from the
+	browser: the title is not held up for it (`GapPanel::see`). Set on the
+	UI thread before the widget's first step, read there alone. */
+	bool loaded = false;
+	void fromJson(json_t* rootJ) override {
+		Module::fromJson(rootJ);
+		loaded = true;
+	}
 	bool bondsLeft() override { return true; }
 	// The bond runs on across me to a RIG's molecule, and the host of the
 	// rig at my right keeps the RIG it found there until the topology moves
@@ -74,7 +82,9 @@ struct Gap : Module, Bonder {
 /** The plate, its title fading by the clock on the wall: the module's widget
 says each frame whether the pointer is over it (`see`), and the title's share
 moves toward whole while it is, or while the GAP is newly placed, and toward
-nothing otherwise. The share goes in steps, so the tile is drawn again only as
+nothing otherwise. A GAP made from a patch, a rig or a paste was not placed,
+so it opens faded: a patch of several no longer opens with every one saying
+GAP. The share goes in steps, so the tile is drawn again only as
 often as the fade shows a change, as the Qnt's title is. In the browser, with
 no module, it is whole. */
 struct GapPanel : Panel {
@@ -83,8 +93,13 @@ struct GapPanel : Panel {
 	double placedAt = -1.0, seenAt = -1.0;
 	void see(bool over) {
 		const double now = rig::frameNow();
-		if (placedAt < 0.0)
+		if (placedAt < 0.0) {
 			placedAt = seenAt = now;
+			if (module->loaded) {
+				placedAt -= TITLE_HOLD;
+				share = 0.f;
+			}
+		}
 		const float dt = (float)(now - seenAt);
 		seenAt = now;
 		if (over || now - placedAt < TITLE_HOLD)

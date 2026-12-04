@@ -1,7 +1,7 @@
 {
   "slug": "Atomic",
   "name": "Atomic",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "license": "GPL-3.0-or-later",
   "brand": "Atomic",
   "author": "Jakub Ciupinski",
@@ -98,7 +98,7 @@
     {
       "slug": "MIX",
       "name": "MIX",
-      "description": "Ultra-compact mixer with individually adjustable levels, mute and solo. Accepts up to fifteen stacked cables or a single polyphonic signal. One of the Atomic modules that bond on contact.",
+      "description": "Ultra-compact mixer with individually adjustable levels, mute and solo. Mixes up to 64 channels, from stacked cables or a polyphonic signal. One of the Atomic modules that bond on contact.",
       "tags": [
         "Mixer",
         "Polyphonic",

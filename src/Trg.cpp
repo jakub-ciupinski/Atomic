@@ -55,10 +55,12 @@ struct RingQuantity : WithHint<SwitchQuantity> {
 struct Trg final : Cartridge, Probe {
 	MEMBER_FOOTPRINT
 	enum ParamId {
-		PULSE_PARAM,                            // alone, the rings pulse rather than toggle
+		PULSE_PARAM,                            // the Trg's one mode: pulse, or toggles alone and gates in a block
 		RING_PARAM,                             // the rings' switches, sixteen of them, top to bottom
 		LEN_PARAM = RING_PARAM + TRG_RINGS,     // how many rings, one to sixteen
 		OWN_PARAM,                              // set by hand over a Poly's channels, no face of its own
+		IN_VARIANT_PARAM,                       // the IN jack's variant while a Seq steps me, its arrows' alone
+		OUT_VARIANT_PARAM,                      // and the OUT jack's
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -95,12 +97,14 @@ struct Trg final : Cartridge, Probe {
 	place its rings may pulse. */
 	enum Mode { MODE_MEMBER, MODE_ALONE };
 	Mode mode = MODE_ALONE;               // this wake's, for the engine
-	std::atomic<int> modeNow{MODE_ALONE}; // the last published, for the screens
+	std::atomic<int> modeNow{-1}; // the last published, for the screens; -1 before the first wake
 	// Not `member()`: that is Member's own virtual, returning a MemberFace*,
 	// and a pointer is always true, so a test by that name would compile and
 	// read always true to any caller holding a base pointer.
 	bool isMember() const { return mode == MODE_MEMBER; }
 	bool memberShown() const { return relaxed(modeNow) == MODE_MEMBER; }
+	bool modeKnown() const { return relaxed(modeNow) >= 0; }
+	int memberOfBlock() override { return modeKnown() ? memberShown() : -1; }
 	/** Whether a Seq set to Across walks my block, a Trg a step: then the
 	block is so many drums side by side, and a sizing stroke sizes every Trg
 	of it together. Told at
@@ -109,40 +113,57 @@ struct Trg final : Cartridge, Probe {
 	bool acrossWork = false;
 	std::atomic<bool> acrossNow{false};
 	bool acrossShown() const { return relaxed(acrossNow); }
+	/** Whether I am the leftmost of a Seq's block, whose corner, my one
+	mode, is the block's: told at the parse (`leads`), published with the
+	mode. */
+	bool leadWork = false;
+	std::atomic<bool> leadNow{false};
 	void settle() override {
 		Cartridge::settle();
 		acrossWork = false;
+		leadWork = false;
 	}
+	void leads() override { leadWork = true; }
+	/** My one mode, the corner's one param, alone or in a block: pulse
+	lit, or toggles alone and held gates leading a block. Nothing else
+	remembers a mode, so what the corner shows is what I am wherever I
+	stand, and a move into or out of a block changes it only by the write
+	`TrgWidget::pulseOnBond` makes. */
+	bool pulseMode() { return params[PULSE_PARAM].getValue() > 0.5f; }
+	/** The block I lead fires its lit steps as pulses, the corner lit, or
+	holds them as gates, the corner dark: asked by the Seq at each wake. */
+	bool pulsesSteps() override { return pulseMode(); }
 	int addLane(int col, bool across) override {
 		acrossWork = acrossWork || across;
 		return Cartridge::addLane(col, across);
 	}
 	/** Whether the rings are pulse buttons: alone, and the corner's pulse
-	lit. A member's rings always toggle, whatever the param says until the
-	write the adoption posted has landed (`evaluate`). */
-	bool pulsing() { return !isMember() && params[PULSE_PARAM].getValue() > 0.5f; }
-	bool pulseShown() { return !memberShown() && params[PULSE_PARAM].getValue() > 0.5f; }
+	lit. A member's rings always toggle, its corner being the block's mode
+	there (`pulsesSteps`). */
+	bool pulsing() { return !isMember() && pulseMode(); }
+	bool pulseShown() { return !memberShown() && pulseMode(); }
 	/** Alone and pulsing with a cable in my own IN: a gate to trigger
 	converter, each channel's rise a trigger on its channel of OUT, where
 	pulse off passes the gates whole. A Poly's feed is not a cable in IN and passes whole either
 	way. */
-	bool converting() { return pulsing() && inputs[IN_INPUT].isConnected(); }
-	bool convertingShown() { return pulseShown() && inputs[IN_INPUT].isConnected(); }
-	/** The pulse corner, there while nothing reads me and nothing feeds me:
-	a Seq's member always toggles, and a Poly's gates pass whole either way,
-	so there it would turn nothing a hand could hear. */
-	bool pulseCornerShown() { return !memberShown() && !followingNow(); }
+	bool converting() { return pulsing() && inSets(); }
+	bool convertingShown() { return pulseShown() && inSetsNow(); }
+	/** The pulse corner: alone, the rings', there while nothing feeds me,
+	since a Poly's gates pass whole either way and it would turn nothing a
+	hand could hear; under a Seq, the block's, there on its leftmost alone,
+	a pulse as each lit step lands or lit steps held as gates
+	(`Seq::writeGates`). */
+	bool cornerShown() { return memberShown() ? relaxed(leadNow) : !followingNow(); }
 	/** Whether the pattern may be turned over (`TrgRing::invertRings`):
 	pulse buttons hold none, and one my IN cable holds is the cable's. A
 	Poly's feed is taken over by the stroke instead. */
-	bool invertible() { return !pulseShown() && !inputs[IN_INPUT].isConnected(); }
+	bool invertible() { return !pulseShown() && !inSetsNow(); }
 
 	/** The pulses, asked by the hand a ring at a time (`askPulse`), bit 0
 	the top ring, and taken on the audio thread's next sample. */
 	std::atomic<int> pulseAsk{0};
 	int64_t pulseUntil[TRG_RINGS] = {}; // the frame each ring's pulse ends on
 	int pulsingWork = 0;                // the rings whose pulse is high
-	bool postedToggle = false;          // the adoption's write is on its way
 	/** UI thread, or a headless test: a pulse on ring `r`, if the rings pulse. */
 	void askPulse(int r) override {
 		if (r < 0 || r >= TRG_RINGS)
@@ -178,7 +199,8 @@ struct Trg final : Cartridge, Probe {
 	tree::Latch<int> bloomed;
 
 	// Randomize rolls the rhythm, not the bar, the pulse or who sets the rings.
-	bool rolled(int p) override { return p != LEN_PARAM && p != PULSE_PARAM && p != OWN_PARAM; }
+	bool rolled(int p) override { return p != LEN_PARAM && p != PULSE_PARAM && p != OWN_PARAM && p != IN_VARIANT_PARAM &&
+	                                  p != OUT_VARIANT_PARAM; }
 
 	Trg() : Cartridge(manifest::M_TRG) {
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
@@ -195,7 +217,17 @@ struct Trg final : Cartridge, Probe {
 		// gives it back (`PolyWidget::giveBack`).
 		configHandOrPoly(this, OWN_PARAM);
 		configInput(IN_INPUT, "Gates");
+		// IN's variant under a Seq, a CV's and a CRV's alike: SET the gates
+		// set the rings, JUMP a trigger sends the Seq to my first step
+		// (`Cartridge::hearJumps`), the cable lent and setting nothing.
+		cv.bind(inputs[IN_INPUT]);
+		configSwitch(IN_VARIANT_PARAM, 0.f, STEP_INS - 1, STEP_SET, "Input variant", {"SET", "JUMP"});
+		stepIns(IN_VARIANT_PARAM);
 		configOutput(GATE_OUTPUT, "Gates");
+		// OUT's variants, the CV's and the CRV's: the gates as ever, or a
+		// trigger as a playhead begins a pass over this TRG (`passes`).
+		configSwitch(OUT_VARIANT_PARAM, 0.f, STEP_OUTS - 1, STEP_OUT, "Output variant", {"OUT", "TRG"});
+		stepJacks(GATE_OUTPUT, OUT_VARIANT_PARAM);
 		for (int c = 0; c < TRG_RINGS; c++) {
 			configInput(RING_INPUT + c, string::f("Trigger %d", c + 1));
 			configOutput(RING_OUTPUT + c, string::f("Trigger %d", c + 1));
@@ -214,7 +246,7 @@ struct Trg final : Cartridge, Probe {
 	void retipAll() override {
 		retipJacks();
 		const bool member = memberShown(), pulse = pulseShown(), across = member && acrossShown();
-		const bool inCable = inputs[IN_INPUT].isConnected(), fed = !inCable && relaxed(fedMaskNow) >= 0;
+		const bool inCable = inSetsNow(), fed = !inputs[IN_INPUT].isConnected() && relaxed(fedMaskNow) >= 0;
 		const bool byHand = !inCable && !fed && offeredNow();
 		for (int c = 0; c < TRG_RINGS; c++) {
 			const bool ownIn = inputs[RING_INPUT + c].isConnected(), ownOut = outputs[RING_OUTPUT + c].isConnected();
@@ -301,19 +333,27 @@ struct Trg final : Cartridge, Probe {
 	Poly's feed passes whole either way. */
 	void retipJacks() {
 		const bool member = memberShown(), pulse = pulseShown();
-		const bool inCable = inputs[IN_INPUT].isConnected(), fed = !inCable && relaxed(fedMaskNow) >= 0;
+		const bool inCable = inSetsNow(), fed = !inputs[IN_INPUT].isConnected() && relaxed(fedMaskNow) >= 0;
 		const bool ownIn = (inCable || fed) && ringsIn();
-		const int said = member | pulse << 1 | inCable << 2 | fed << 3 | ownIn << 4;
+		const bool steps = pulsesSteps(), across = member && acrossShown();
+		const int inVariant = stepInShown(), outVariant = stepOutShown();
+		const int said = member | pulse << 1 | inCable << 2 | fed << 3 | ownIn << 4 | steps << 5 | across << 6 | inVariant << 7 |
+		                 outVariant << 9;
 		if (said == tippedJacks)
 			return;
 		tippedJacks = said;
 		const bool converting = pulse && inCable;
-		const char* pulseLesson = fed       ? "The POLY's gates pass through as they are either way."
+		const char* pulseLesson = member    ? steps ? "Off, every TRG of the block holds a gate while the playhead stands "
+		                                              "on a lit step, lit steps side by side one gate."
+		                                            : "On, every TRG of the block fires a pulse as the playhead lands on a "
+		                                              "lit step."
+		                          : fed     ? "The POLY's gates pass through as they are either way."
 		                          : inCable ? pulse ? "Off, the gates in IN pass through as they are."
 		                                            : "On, each gate in IN becomes a pulse as it rises."
 		                          : pulse   ? "Off, a trigger stays lit until put out."
 		                                    : "On, a trigger fires once rather than staying lit.";
-		retipParam(this, PULSE_PARAM, {"Pulse mode", pulseLesson, Gestures{pulse ? &G_TOGGLE : &G_TRG_PULSE_CLEARS}});
+		retipParam(this, PULSE_PARAM,
+		           {"Pulse mode", pulseLesson, Gestures{member || pulse ? &G_TOGGLE : &G_TRG_PULSE_CLEARS}});
 		const char* in = converting ? "Each gate fires its trigger as it rises, a channel each."
 		                 : inCable  ? "Its gates light the triggers, a channel each; the pattern returns when the cable "
 		                              "is pulled."
@@ -322,7 +362,7 @@ struct Trg final : Cartridge, Probe {
 		                                    : "A cable here takes the place of the POLY's gates."
 		                 : pulse    ? "Poly gates here fire the triggers, a channel each, at each rise."
 		                            : "Poly gates here light the triggers, a channel each, in place of the pattern.";
-		retipIn(this, IN_INPUT, {"Gates", in});
+		retipIn(this, IN_INPUT, stepInTip(inVariant, {"Gates", in}, member && !across));
 		// A ring with a cable of its own keeps its own channel (`prepare`),
 		// said as a sentence of its own after what passes.
 		const char* own = !ownIn ? ""
@@ -339,7 +379,9 @@ struct Trg final : Cartridge, Probe {
 			      : fed      ? string::f("The POLY's gates, passed through as they are.%s", own)
 			      : pulse    ? "A channel per trigger, fired at each click."
 			                 : "A channel per trigger, high while it is lit.";
-		retipOut(this, GATE_OUTPUT, {member || !pulse || fed || (inCable && !converting) ? "Gates" : "Triggers", out.c_str()});
+		retipOut(this, GATE_OUTPUT,
+		         stepOutTip(outVariant, {member || !pulse || fed || (inCable && !converting) ? "Gates" : "Triggers", out.c_str()},
+		                    member && !across));
 	}
 	int tippedJacks = -1; // UI thread: what the pulse, IN and OUT last said, a bit a state
 
@@ -362,13 +404,20 @@ struct Trg final : Cartridge, Probe {
 	}
 	/** A cable in the IN jack, and the gates it carries: a channel a ring,
 	high at a volt or more, the one knife-edge every Trg counts on. */
-	bool cableIn() { return cableIn(fedMask); }
+	bool cableIn() { return cableIn(fedMask, cv.lent); }
 	int cableMask() { return cableMask(fedMask); }
 	/** The same for the screen, with the feed as the last wake published it
 	rather than the working `fedMask` the audio thread writes. */
-	bool cableInNow() { return cableIn(relaxed(fedMaskNow)); }
+	bool cableInNow() { return cableIn(relaxed(fedMaskNow), relaxed(lentNow)); }
 	int cableMaskNow() { return cableMask(relaxed(fedMaskNow)); }
-	bool cableIn(int fed) { return fed >= 0 || inputs[IN_INPUT].isConnected(); }
+	/** Lent to JUMP, my IN is no cable and no feed, as a CV's is
+	(`JackWatch::lent`): the rings are the hand's again. */
+	bool cableIn(int fed, bool lent) { return !lent && (fed >= 0 || inputs[IN_INPUT].isConnected()); }
+	/** A cable in IN setting the rings, not lent to JUMP: the engine's and,
+	as the last wake published it, a screen's. */
+	bool inSets() { return cv.plugged(); }
+	bool inSetsNow() { return pluggedNow(); }
+	bool stepsCabled() override { return cableIn(); }
 	/** My own cable wins over the Poly feeding me, as it does on a CV. */
 	int cableMask(int fed) {
 		if (fed >= 0 && !inputs[IN_INPUT].isConnected())
@@ -489,7 +538,11 @@ struct Trg final : Cartridge, Probe {
 	cable just plugged counts as high on every channel until it falls, and
 	its first sample is left unread for the reason a ring's is
 	(`triggeredRings`), so plugging a gate or loading a patch fires
-	nothing. */
+	nothing. The latch is kept over every channel the cable carries, past
+	the rings too, and only the rises are cut to the rings, so a ring added
+	over a gate held high finds it high; a channel the cable does not carry
+	counts as high, as a cable just plugged does, so one the cable widens to
+	arriving high fires nothing either. */
 	int inLatch = 0;
 	bool inPlugged = false, inUnread = false;
 	int inRises() {
@@ -504,7 +557,7 @@ struct Trg final : Cartridge, Probe {
 			return 0;
 		}
 		inUnread = false;
-		const int n = std::min(inputs[IN_INPUT].getChannels(), rings());
+		const int n = inputs[IN_INPUT].getChannels();
 		int rose = 0;
 		for (int c = 0; c < n; c++) {
 			const float v = inputs[IN_INPUT].getVoltage(c);
@@ -516,8 +569,8 @@ struct Trg final : Cartridge, Probe {
 			else if (v <= TRIG_LOW)
 				inLatch &= ~(1 << c);
 		}
-		inLatch &= (1 << n) - 1;
-		return rose;
+		inLatch |= ((1 << TRG_RINGS) - 1) & ~((1 << n) - 1);
+		return rose & ((1 << rings()) - 1);
 	}
 	/** What is in force: the cable if there is one, else the rings, which
 	are no gates at all while they pulse, and no gates either from a cable
@@ -529,6 +582,29 @@ struct Trg final : Cartridge, Probe {
 		return (base & ~in) | (buttons() & in);
 	}
 
+	/** Rings `m` bloom, handed the screen in the publish: with `fire`, a
+	trigger fired there, a playhead striking it lit, a press or a cable's
+	rise read as a trigger, which blooms toward white; without, a cable
+	lighting the ring afresh, a gate shown, which only holds the ring lit as
+	long (`TrgRing::draw`). The one place a ring blooms, so a fire looks the
+	same whatever lit the ring, the hand or a cable. */
+	int firedWork = 0;              // the rings whose bloom is a fire's
+	std::atomic<int> firedNow{0};   // the same, published for the screen
+	void bloom(int m, bool fire) {
+		for (int c = 0; m >> c; c++)
+			if ((m >> c) & 1)
+				flashWork[c] = 1.f;
+		flashLit |= m;
+		firedWork = fire ? firedWork | m : firedWork & ~m;
+		bloomed.add(m);
+	}
+	/** Ring `c` fired as a pulse button fires: high for its millisecond,
+	ended by `tickPulses`, and bloomed. */
+	void pulseRing(int c, const ProcessArgs& args) {
+		pulseUntil[c] = args.frame + pulseFrames(args.sampleRate);
+		pulsingWork |= 1 << c;
+		bloom(1 << c, true);
+	}
 	/** A fresh bloom wherever a playhead strikes a lit ring, as its trigger
 	fires, so each ring flashes on its own beat however many Seqs are walking,
 	and a block of one ring on every step. Made in the wake, by the Seq
@@ -541,16 +617,48 @@ struct Trg final : Cartridge, Probe {
 	"at this step". Walked across, a POLY Seq standing on
 	the whole Trg, a ring is a voice rather than a step, so there its jack
 	fires only lit, as that ring's channel of the Seq's jack does. */
-	void struck(int lane, int sub, int64_t until, uint32_t began, bool again) override {
+	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) override {
 		written(); // a write into me, said here too though `read` says so first
 		const int at = sub < 0 ? (1 << TRG_RINGS) - 1 : 1 << clamp(sub, 0, TRG_RINGS - 1);
-		const int m = maskWork & at;
-		for (int c = 0; c < TRG_RINGS; c++)
-			if ((m >> c) & 1)
-				flashWork[c] = 1.f;
-		flashLit |= m;
-		bloomed.add(m);
-		fireRings(lane, sub < 0 ? m : at, until, began, again);
+		// Held as gates, the playhead passes over a lit ring and nothing
+		// blooms, since nothing fires there; a ring's own jack still fires
+		// at its step.
+		const int lit = maskWork & at;
+		bloom(held ? 0 : lit, true);
+		fireRings(lane, sub < 0 ? lit : at, until, began, again);
+		if (sub < 0 || passes(lane, sub, began))
+			Cartridge::struck(lane, sub, until, began, again, held);
+	}
+	/** Whether lane `lane`'s step of serial `began`, on ring `sub`, begins
+	a pass over this TRG walked ring by ring: it arrives from a step outside
+	(its step before was not here), or the walk comes round to step one, my
+	first ring when I lead the block, without having stood outside me since
+	it last stood there. So a TRG the walk never leaves fires once a cycle,
+	where the SEQ's EOC does, in every direction (reverse's cycle begins on
+	step one, a pendulum's turns there, its far bounce no new pass), and a
+	TRG of one ring every step; a jump to step one is a start there. A TRG
+	the walk does leave fires as it arrives, and once a cycle all the same:
+	the leading TRG's turn under a pendulum after the walk came back into
+	it is no second pass. A step re-aimed keeps its serial and so its
+	answer, `Strikes` firing it once. */
+	uint32_t hereBegan[MAX_LANES] = {};
+	uint8_t hereSeen = 0;
+	uint8_t hereLeft = 0; // a bit a lane: stood outside me since it last stood on step one
+	bool passes(int lane, int sub, uint32_t began) {
+		const int l = clamp(lane, 0, MAX_LANES - 1);
+		const uint8_t bit = (uint8_t)(1u << l);
+		const bool seen = hereSeen & bit;
+		const bool fresh = !seen || hereBegan[l] != began; // a step begun, not one re-aimed
+		const bool came = !seen || (hereBegan[l] != began - 1 && hereBegan[l] != began);
+		const bool one = leadWork && sub == 0;
+		const bool round = one && fresh && !(hereLeft & bit);
+		hereBegan[l] = began;
+		hereSeen |= bit;
+		if (one)
+			hereLeft &= (uint8_t)~bit;
+		else if (came && seen)
+			hereLeft |= bit;
+		return came || round;
 	}
 	/** The rings' own jacks fired as the reader fires its own: a pulse on
 	each ring the walk lands on (`struck`), and on a landing re-aimed with no
@@ -559,8 +667,7 @@ struct Trg final : Cartridge, Probe {
 	(`tickRings`). */
 	int64_t ringUntil[TRG_RINGS] = {};
 	int ringFiring = 0; // the rings whose own jack is high
-	uint32_t ringBegan[MAX_LANES] = {};
-	int ringFired[MAX_LANES] = {};
+	Strikes ringStrikes;
 	/** A ring's own jack set, and `ringHigh` with it, so a wake writes only
 	the jacks whose level moves rather than all sixteen. */
 	int ringHigh = 0;
@@ -579,12 +686,7 @@ struct Trg final : Cartridge, Probe {
 				m &= ~(1 << c);
 		if (!m)
 			return;
-		const int l = clamp(lane, 0, MAX_LANES - 1);
-		const bool same = ringBegan[l] == began;
-		if (again && same)
-			m &= ~ringFired[l];
-		ringFired[l] = same ? ringFired[l] | m : m;
-		ringBegan[l] = began;
+		m = ringStrikes.take(lane, m, began, again);
 		for (int c = 0; c < TRG_RINGS; c++)
 			if ((m >> c) & 1) {
 				ringUntil[c] = until;
@@ -629,19 +731,18 @@ struct Trg final : Cartridge, Probe {
 		if (asked && pulsing())
 			for (int c = 0; c < n; c++)
 				if ((asked >> c) & 1) {
-					pulseUntil[c] = args.frame + pulseFrames(args.sampleRate);
-					pulsingWork |= 1 << c;
-					out.setVoltage(TRIG_VOLTS, c);
+					pulseRing(c, args);
+					if (stepOut() == STEP_OUT)
+						out.setVoltage(TRIG_VOLTS, c);
 					setRing(c, true);
-					flashWork[c] = 1.f;
-					flashLit |= 1 << c;
 					flash[c].store(1.f, std::memory_order_relaxed);
+					firedNow.store(firedWork, std::memory_order_relaxed);
 				}
 		for (int c = 0; c < TRG_RINGS; c++)
 			if (((pulsingWork >> c) & 1) && args.frame >= pulseUntil[c]) {
 				pulsingWork &= ~(1 << c);
 				const float v = c < n && (maskWork >> c) & 1 ? 10.f : 0.f;
-				if (c < n)
+				if (c < n && stepOut() == STEP_OUT)
 					out.setVoltage(v, c);
 				setRing(c, v > 0.f);
 			}
@@ -677,16 +778,6 @@ struct Trg final : Cartridge, Probe {
 	Mode modeOf() { return readByAny() ? MODE_MEMBER : MODE_ALONE; }
 	void evaluate(const ProcessArgs& args) override {
 		mode = modeOf();
-		// Taken into a block while pulsing: the rings toggle from here on,
-		// and the param is turned back to say so, by the hand's own undo
-		// rather than the engine's write (`postWrite`), once.
-		const bool pulseParam = params[PULSE_PARAM].getValue() > 0.5f;
-		if (isMember() && pulseParam && !postedToggle) {
-			postedToggle = true;
-			postWrite(PULSE_PARAM, 0.f, "toggle triggers");
-		}
-		if (!pulseParam)
-			postedToggle = false;
 		if (isMember())
 			pulsingWork = 0; // a member never pulses: what was high is let go
 		else
@@ -713,13 +804,8 @@ struct Trg final : Cartridge, Probe {
 			if ((fired >> c) & 1) {
 				if (!pulses)
 					writeGate(c, !((buttons() >> c) & 1));
-				else {
-					pulseUntil[c] = args.frame + pulseFrames(args.sampleRate);
-					pulsingWork |= 1 << c;
-					flashWork[c] = 1.f;
-					flashLit |= 1 << c;
-					bloomed.add(1 << c);
-				}
+				else
+					pulseRing(c, args);
 			}
 		// The converter: a rise on a channel of IN fires that ring as a
 		// pulse button's press does, a ring with its own cable keeping it.
@@ -727,24 +813,15 @@ struct Trg final : Cartridge, Probe {
 		const bool converts = converting();
 		if (converts)
 			for (int c = 0; risen >> c; c++)
-				if ((risen >> c) & 1) {
-					pulseUntil[c] = args.frame + pulseFrames(args.sampleRate);
-					pulsingWork |= 1 << c;
-					flashWork[c] = 1.f;
-					flashLit |= 1 << c;
-					bloomed.add(1 << c);
-				}
+				if ((risen >> c) & 1)
+					pulseRing(c, args);
 		maskWork = mask(ringInWork);
 		// Converting, a gate's rise has bloomed as its trigger above, and its
 		// hold shows nothing.
 		const int lit = (cableIn() && !converts ? cableMask() : 0) & ~ringInWork;
 		const int rose = lit & ~cabledLit;
 		cabledLit = lit;
-		for (int c = 0; rose >> c; c++)
-			if ((rose >> c) & 1)
-				flashWork[c] = 1.f;
-		flashLit |= rose;
-		bloomed.add(rose);
+		bloom(rose, false);
 	}
 	/** OUT, and the rings' own jacks: alone, a ring's jack is its channel
 	of OUT, gate or pulse; in a block it is high only while a reader's
@@ -752,10 +829,13 @@ struct Trg final : Cartridge, Probe {
 	void publishJack() override {
 		const int m = maskWork | pulsingWork;
 		const int n = rings();
-		outputs[GATE_OUTPUT].setChannels(n);
 		jackWidth = n;
-		for (int c = 0; c < n; c++)
-			outputs[GATE_OUTPUT].setVoltage((m >> c) & 1 ? 10.f : 0.f, c);
+		// Under TRG the variant is the jack.
+		if (!stepJackWrites()) {
+			outputs[GATE_OUTPUT].setChannels(n);
+			for (int c = 0; c < n; c++)
+				outputs[GATE_OUTPUT].setVoltage((m >> c) & 1 ? 10.f : 0.f, c);
+		}
 		const int own = (isMember() ? ringFiring : m) & ((1 << n) - 1);
 		for (int c = 0, moved = own ^ ringHigh; moved >> c; c++)
 			if ((moved >> c) & 1)
@@ -764,7 +844,7 @@ struct Trg final : Cartridge, Probe {
 	// How wide the jack is meant to be, which an uncabled port does not
 	// keep, for its glow (`channelsMeant`).
 	int jackWidth = 1;
-	int channelsMeant(int jack) override { return jack == GATE_OUTPUT ? jackWidth : 1; }
+	int channelsMeant(int jack) override { return jack == GATE_OUTPUT ? stepWidth(jackWidth) : 1; }
 	// Only OUT is drawn as a jack; a ring's own shows on the ring.
 	int glowingJacks(Module* m) override { return GATE_OUTPUT + 1; }
 	/** A step a ring to a playhead, or one walked across. */
@@ -810,13 +890,18 @@ struct Trg final : Cartridge, Probe {
 		// the screens read, at once.
 		modeNow.store(mode, std::memory_order_relaxed);
 		acrossNow.store(acrossWork, std::memory_order_relaxed);
+		leadNow.store(leadWork, std::memory_order_relaxed);
 		headsPacked.store(headsWork.bits, std::memory_order_relaxed);
-		fedMaskNow.store(fedMask, std::memory_order_relaxed);
+		// Lent to JUMP the jack carries no feed, as a CV's publishes none
+		// (`fedNow`): a screen must not say the POLY is followed.
+		fedMaskNow.store(cv.lent ? -1 : fedMask, std::memory_order_relaxed);
 		ringInNow.store(ringInWork, std::memory_order_relaxed);
 		const int blooms = bloomed.take();
 		for (int c = 0; blooms >> c; c++)
 			if ((blooms >> c) & 1)
 				flash[c].store(flashWork[c], std::memory_order_relaxed);
+		if (blooms)
+			firedNow.store(firedWork, std::memory_order_relaxed);
 	}
 	/** A playhead standing on me: packed as a ring and colour pair, nearest
 	Seq first since the nearest writes first. */
@@ -844,6 +929,7 @@ struct Trg final : Cartridge, Probe {
 		return headsWork.add(sub < 0 ? ACROSS : clamp(sub, 0, TRG_RINGS - 1), clamp(col, 0, MAX_COLORS - 1), line, halo);
 	}
 	float flashOut(int ring) override { return ring >= 0 && ring < TRG_RINGS ? relaxed(flash[ring]) : -1.f; }
+	bool firedOut(int ring) override { return ring >= 0 && ring < TRG_RINGS && ((relaxed(firedNow) >> ring) & 1); }
 	int ringHeadsOut(int ring, int* cols, bool* line, bool* halo) override { return headsOn(ring, cols, line, halo); }
 	int bundle(float* v) override { return 0; } // a Poly never asks (its row `gives` none, Manifest.hpp)
 };
@@ -871,99 +957,15 @@ std::string RingQuantity::getString() {
 
 struct TrgRing;
 
-/** A ring's own jack, in or out: a port with no face of its own standing
-under its ring, so the ring takes every click and the ring hands it what is
-the jack's, a cable dragged onto the ring and dropped there
-(`TrgRing::onDragDrop`) and a cable picked off it, by a press with command
-held or from the ring's menu. A plain press never begins a cable: a cable
-this jack would make new on one is taken away again as it is made, and only
-one already in it may be picked up. A press with command held on a ring with
-no cable begins one from the ring's output, Rack's own new cable, command
-being the cabling key. Its plug stands
-on the ring's centre and wears the ring's own face, on or off
-(`RingPlugFace`), so the ring is read under any cable.
-
-Rack's own jack reads command as "begin a new cable", which is what a
-command press on a ring with no cable does, but on a ring with one a stroke
-begun with command held lifts the top cable here the way Rack's jack lifts
-one on a plain press: the plug off, to the top of the plugs, the cable's
-removal noted, and on the drop either a move (the removal and the cable
-where it now stands, one undo) or, dropped on nothing, a removal. */
-struct RingJack : PortWidget {
-	void draw(const DrawArgs& args) override {}
-	CableWidget* lifted = nullptr;        // the cable a command stroke holds
-	history::CableRemove* liftedAt = nullptr; // where it stood
+/** A ring's own jack, in or out, standing under its ring (`HiddenJack`),
+so the ring takes every click and hands it what is the jack's: a cable
+dragged onto the ring and dropped there (`TrgRing::onDragDrop`) and a cable
+picked off it, by a press with command held or from the ring's menu. Its
+plug stands on the ring's centre and wears the ring's own face, on or off
+(`RingPlugFace`), so the ring is read under any cable. */
+struct RingJack : HiddenJack {
 	TrgRing* face = nullptr; // the ring I stand under, my plug's face
-	void onDragStart(const DragStartEvent& e) override {
-		if (e.button == GLFW_MOUSE_BUTTON_LEFT && Hand::held(G_TRG_CABLE)) {
-			if (cabled())
-				lift();
-			else
-				PortWidget::onDragStart(e); // a new cable, Rack's own
-			return;
-		}
-		const std::vector<CableWidget*> had = APP->scene->rack->getCompleteCablesOnPort(this);
-		PortWidget::onDragStart(e);
-		for (CableWidget* cw : APP->scene->rack->getIncompleteCables())
-			if (std::find(had.begin(), had.end(), cw) == had.end()) {
-				APP->scene->rack->removeCable(cw);
-				delete cw;
-			}
-	}
-	void lift() {
-		CableWidget* cw = APP->scene->rack->getTopCable(this);
-		if (!cw)
-			return;
-		liftedAt = new history::CableRemove;
-		liftedAt->setCable(cw);
-		lifted = cw;
-		cw->getPort(type) = nullptr;
-		cw->updateCable();
-		PlugWidget* plug = cw->getPlug(type);
-		Widget* plugs = APP->scene->rack->getPlugContainer();
-		plugs->removeChild(plug);
-		plugs->addChild(plug);
-	}
-	void onDragEnd(const DragEndEvent& e) override {
-		if (!liftedAt) {
-			PortWidget::onDragEnd(e);
-			return;
-		}
-		// The cable's other end can be undone mid-stroke, a module taken
-		// away and every cable on it freed with it: the drag ends on nothing
-		// to move or to give back.
-		const std::list<Widget*>& cables = APP->scene->rack->getCableContainer()->children;
-		if (std::find(cables.begin(), cables.end(), lifted) == cables.end()) {
-			delete liftedAt;
-			liftedAt = nullptr;
-			lifted = nullptr;
-			PortWidget::onDragEnd(e);
-			return;
-		}
-		// Asked before Rack's end takes away whatever is left incomplete.
-		const bool whole = lifted->isComplete();
-		const bool home = whole && lifted->getPort(type) == this;
-		history::CableAdd* to = nullptr;
-		if (whole && !home) {
-			to = new history::CableAdd;
-			to->setCable(lifted);
-		}
-		PortWidget::onDragEnd(e);
-		if (home)
-			delete liftedAt;
-		else if (to) {
-			history::ComplexAction* moved = new history::ComplexAction;
-			moved->name = "move cable";
-			moved->push(liftedAt);
-			moved->push(to);
-			APP->history->push(moved);
-		}
-		else
-			APP->history->push(liftedAt);
-		liftedAt = nullptr;
-		lifted = nullptr;
-	}
-	bool cabled() { return module && APP->scene->rack->getTopCable(this); }
+	RingJack() { key = &G_TRG_CABLE; }
 };
 
 /** A cable on a ring picked up from the ring's menu: a press on the item is
@@ -1050,7 +1052,7 @@ struct TrgRing : ParamWidget, CellPaint<TrgRing>, Stroke, DarkFace {
 	(`takeOver`). */
 	bool locked() {
 		Trg* m = getTrg();
-		return m && m->inputs[Trg::IN_INPUT].isConnected() && !ownCable();
+		return m && m->inSetsNow() && !ownCable();
 	}
 	/** Held by a cable, my IN's or a Poly's feed (`Trg::ringHeld`), and
 	with `on` what I show. */
@@ -1074,35 +1076,14 @@ struct TrgRing : ParamWidget, CellPaint<TrgRing>, Stroke, DarkFace {
 
 	/** A cable being dragged over me is shown to the jack its loose end
 	needs, the input for a cable from an output and the output for one from
-	an input, so whichever end is dragged decides which of my jacks it is. */
-	bool wantsIn(CableWidget* cw) { return cw->outputPort && !cw->inputPort; }
-	bool wantsOut(CableWidget* cw) { return cw->inputPort && !cw->outputPort; }
-	/** A cable whose fixed end is on one of this Trg's own rings, which no
-	ring of it takes: a ring patched to a ring of the same bar is the bar
-	talking to itself, so a
-	ring's cable goes out of the Trg or comes in from elsewhere. */
-	bool fromMyRings(CableWidget* cw) {
-		PortWidget* fixed = cw->outputPort ? cw->outputPort : cw->inputPort;
-		return dynamic_cast<RingJack*>(fixed) && module && fixed->module == module;
-	}
-	bool anyTaken() {
-		for (CableWidget* cw : APP->scene->rack->getIncompleteCables())
-			if (!fromMyRings(cw))
-				return true;
-		return false;
-	}
+	an input, so whichever end is dragged decides which of my jacks it is;
+	none from a ring of this same Trg (`HiddenJack::carried`). */
 	void onDragEnter(const DragEnterEvent& e) override {
 		if (dynamic_cast<PortWidget*>(e.origin) && jackIn && jackOut) {
-			bool in = false, out = false;
-			for (CableWidget* cw : APP->scene->rack->getIncompleteCables()) {
-				if (fromMyRings(cw))
-					continue;
-				in = in || wantsIn(cw);
-				out = out || wantsOut(cw);
-			}
-			if (in)
+			const int wants = HiddenJack::carried(module);
+			if (wants & HiddenJack::WANTS_IN)
 				jackIn->onDragEnter(e);
-			if (out)
+			if (wants & HiddenJack::WANTS_OUT)
 				jackOut->onDragEnter(e);
 		}
 		ParamWidget::onDragEnter(e);
@@ -1119,7 +1100,7 @@ struct TrgRing : ParamWidget, CellPaint<TrgRing>, Stroke, DarkFace {
 	leave to come, being faceless, so the tooltip a drop gives it goes. */
 	void onDragDrop(const DragDropEvent& e) override {
 		if (dynamic_cast<PortWidget*>(e.origin) && jackIn && jackOut) {
-			if (!anyTaken())
+			if (!HiddenJack::carried(module))
 				return;
 			jackIn->onDragDrop(e);
 			jackOut->onDragDrop(e);
@@ -1229,15 +1210,16 @@ struct TrgRing : ParamWidget, CellPaint<TrgRing>, Stroke, DarkFace {
 		// A pulse button is lit for as long as its bloom lasts, which is
 		// the only way a millisecond can be seen, and so is a ring a cable
 		// lights: a trigger arriving holds it lit and it goes out. A ring a
-		// cable holds is on or off and nothing between, no bloom toward
-		// white and no swelling, so the hold is a blink.
+		// cable lights afresh is on or off and nothing between, no bloom
+		// toward white and no swelling, so the hold is a blink; a fire on
+		// it, a playhead striking it, blooms as on any ring (`Trg::bloom`).
 		// Converting, the IN cable's gates are read as triggers, and a ring
 		// shows each as a pulse button shows its press.
 		const bool cabled = dimmed && !m->convertingShown();
 		const bool pulse = m && m->pulseShown() && !cabled;
 		const float held = (m && (head || pulse || cabled)) ? relaxed(m->flash[ring]) : 0.f;
 		const bool high = lit() || ((pulse || cabled) && held > 0.f);
-		const float fl = cabled ? 0.f : held;
+		const float fl = m && ((relaxed(m->firedNow) >> ring) & 1) ? held : 0.f;
 
 		// The playheads: the CV's line and glow (`paintPlayhead`), across the
 		// row for a Seq on this ring and down the cell, joining the cells
@@ -1394,22 +1376,9 @@ struct TrgRing : ParamWidget, CellPaint<TrgRing>, Stroke, DarkFace {
 				out.push_back(t);
 		return out;
 	}
-	/** The jack a press with command held lifts a cable from: the one with
-	a cable, or with both the one whose plug is drawn on top, the plug the
-	eye sees on the ring, as Rack's own jack takes the top of a stack. */
-	RingJack* jackToLift() {
-		const bool in = jackIn && jackIn->cabled(), out = jackOut && jackOut->cabled();
-		if (in && out) {
-			std::list<Widget*>& plugs = APP->scene->rack->getPlugContainer()->children;
-			for (auto it = plugs.rbegin(); it != plugs.rend(); it++)
-				if (PlugWidget* plug = dynamic_cast<PlugWidget*>(*it)) {
-					PortWidget* p = plug->getCable() ? plug->getCable()->getPort(plug->getType()) : nullptr;
-					if (p == jackIn || p == jackOut)
-						return p == jackIn ? jackIn : jackOut;
-				}
-		}
-		return in ? jackIn : out ? jackOut : nullptr;
-	}
+	/** The jack a press with command held lifts a cable from
+	(`HiddenJack::toLift`). */
+	RingJack* jackToLift() { return HiddenJack::toLift(jackIn, jackOut); }
 	/** Every ring the Trg has turned over, lit to dark and dark to lit, one
 	undo: a press with command and shift held anywhere on the screen. Pulse buttons hold no pattern,
 	so there it does nothing, nor under my IN cable, whose pattern it is (`Trg::invertible`). A stroke like a press or a paint, so a Trg a
@@ -1611,11 +1580,13 @@ struct RingPlugFace : Widget {
 };
 
 struct TrgPanel : Panel {
+	StepArrows outs;
+	uint64_t version() override { return outs.version(); }
 	void draw(const DrawArgs& args) override {
-		drawPlate(args, this, "TRG");
-		drawCaption(args.vg, CX, IN_CAP_Y, "IN", INK);
+		drawPlate(args, this, "TRG", -1.f, 0.f, outs.flash.word, outs.flash.weight());
+		drawCaption(args.vg, CX, IN_CAP_Y, outs.inWord(), INK);
 		drawOutBlock(args.vg, BLOCK_Y, BLOCK_H);
-		drawCaption(args.vg, CX, FOOT_CAP_Y, "OUT", PALE);
+		drawCaption(args.vg, CX, FOOT_CAP_Y, outs.word(), PALE);
 	}
 };
 
@@ -1708,24 +1679,29 @@ struct TrgScreen : Hovered<Screen>, HintSource, HoverTip {
 	}
 };
 
-/** The pulse in the screen's top left corner, there only while nothing
-reads or feeds this Trg (`Trg::pulseCornerShown`): dim while the rings toggle, yellow while they pulse, and a
-click turns one into the other. Turning to pulse clears every ring, the turn
-and the clearing one undo. */
+/** The pulse in the screen's top left corner, the Trg's one mode, dim
+while it is off, yellow while it is on, and a click turns one into the
+other; shown where it sets anything (`Trg::cornerShown`). Alone, nothing
+reading or feeding the Trg, it is the rings' own: on, they pulse, and
+turning it on clears every ring, the turn and the clearing one undo. On
+the leftmost of a Seq's block it is the whole block's: on, each lit step
+fires a pulse, off, lit steps are held as gates (`Seq::writeGates`), the
+rings untouched. */
 struct TrgPulse : Hovered<ParamWidget> {
 	Trg* getTrg() { return paramModule<Trg>(this); }
+	bool shown(Trg* m) { return m->cornerShown(); }
 	void step() override {
 		Trg* m = getTrg();
-		visible = !m || m->pulseCornerShown();
+		visible = !m || shown(m);
 		ParamWidget::step();
 	}
 	/** A fast second click turns back again, never Rack's reset. */
 	void onDoubleClick(const DoubleClickEvent& e) override { e.consume(this); }
 	void onButton(const ButtonEvent& e) override {
-		// Under a Seq or a Poly's feed the corner is empty, and a press
-		// there is not mine either, whatever a frame's lag left visible.
+		// Where this corner is not, the press is not mine either, whatever
+		// a frame's lag left visible.
 		Trg* m = getTrg();
-		if (m && !m->pulseCornerShown())
+		if (m && !shown(m))
 			return;
 		if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
 			turn();
@@ -1738,16 +1714,17 @@ struct TrgPulse : Hovered<ParamWidget> {
 		Trg* m = getTrg();
 		if (!m)
 			return;
-		const bool toPulse = m->params[Trg::PULSE_PARAM].getValue() <= 0.5f;
+		const bool toPulse = m->params[paramId].getValue() <= 0.5f;
+		const bool steps = m->memberShown();
 		GestureChanges g;
-		g.note(m, Trg::PULSE_PARAM);
-		if (toPulse)
+		g.note(m, paramId);
+		if (toPulse && !steps)
 			for (int c = 0; c < TRG_RINGS; c++) {
 				g.note(m, Trg::ringParam(c));
 				m->params[Trg::ringParam(c)].setValue(0.f);
 			}
-		m->params[Trg::PULSE_PARAM].setValue(toPulse ? 1.f : 0.f);
-		g.push(toPulse ? "pulse triggers" : "toggle triggers");
+		m->params[paramId].setValue(toPulse ? 1.f : 0.f);
+		g.push(steps ? toPulse ? "pulse steps" : "gate steps" : toPulse ? "pulse triggers" : "toggle triggers");
 	}
 	/** An impulse, drawn as the textbook draws one: a baseline with a single
 	stem up from its middle and an arrowhead on it, a thing with no width,
@@ -1757,7 +1734,7 @@ struct TrgPulse : Hovered<ParamWidget> {
 		if (layer != 1)
 			return;
 		Trg* m = getTrg();
-		const bool on = m && m->pulseShown();
+		const bool on = m && m->pulseMode();
 		const NVGcolor ink = color::alpha(on ? SCHEME_YELLOW : color::WHITE, markInk(on, hovered));
 		paintImpulse(args.vg, box.size, ink);
 	}
@@ -1771,6 +1748,11 @@ struct TrgWidget : MemberWidget {
 	int laidRings = -1;
 	TrgScreen* screen = nullptr;
 	TrgPulse* pulse = nullptr;
+	TrgPanel* plate = nullptr;
+	/** Whether the Trg stood in a Seq's block when the hand last let go of
+	the rack, and the one it stands in now, for `pulseOnBond`: -1 before the
+	first look. */
+	int bondSeen = -1;
 	/** The rings laid out for however many there are: on one pitch for
 	eight or fewer, so a short bar stops partway down, and closer together past eight, filling
 	the same height. */
@@ -1808,12 +1790,40 @@ struct TrgWidget : MemberWidget {
 			gate->inRGB.store(cableColorIn(module, Trg::IN_INPUT), std::memory_order_relaxed);
 			const std::vector<ModuleWidget*>* run = runOf(this);
 			gate->bondedUi.store(run && run->size() > 1, std::memory_order_relaxed);
+			pulseOnBond();
 		}
+		plate->outs.step(this);
 		MemberWidget::step();
+	}
+	/** A Trg the hand puts into a Seq's block, or takes out of one, is put in
+	pulse mode, whatever it was: gate is only ever the hand's own turn of the
+	corner, so no mode is carried in or out unseen. The turn joins the step
+	of undo that moved it (`structuralStep`), so one undo puts back both; a
+	patch loading, an undo or a redo pushes no fresh step, and a step that
+	adds this Trg itself, a paste, a duplicate or a RIG loading a rig, brings
+	it with the mode it was saved with: neither turns it. Looked at only once
+	the hand has let go, so a module passing through blocks on its way is
+	judged where it lands; and only after a step that moves modules
+	(`movesModules`), and once a wake has said where the Trg stands. */
+	void pulseOnBond() {
+		if (APP->event->getDraggedWidget() || !gate->modeKnown())
+			return;
+		const int member = gate->memberShown();
+		if (member == bondSeen)
+			return;
+		const bool first = bondSeen < 0;
+		bondSeen = member;
+		history::Action* placing = structuralStep();
+		if (first || !placing || !movesModules(placing) || addsModule(placing, gate->id) || gate->pulseMode())
+			return;
+		GestureChanges turn;
+		turn.note(gate, Trg::PULSE_PARAM);
+		gate->params[Trg::PULSE_PARAM].setValue(1.f);
+		pushJoined(turn.take("pulse triggers"), placing, true);
 	}
 	TrgWidget(Trg* module) {
 		gate = module;
-		TrgPanel* panel = new TrgPanel;
+		TrgPanel* panel = plate = new TrgPanel;
 		open(module, panel);
 
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, IN_Y)), module, Trg::IN_INPUT));
@@ -1861,6 +1871,7 @@ struct TrgWidget : MemberWidget {
 
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), module,
 		                                           Trg::GATE_OUTPUT));
+		plate->outs.add(this, module, Vec(CX, FOOT_Y), Vec(CX, IN_Y), "TRG");
 	}
 };
 

@@ -792,15 +792,17 @@ inline int degreeReach(const Scale& sc, int deg, int semis) {
 		down += sc.has(k) ? 1 : 0;
 	return clamp(deg, -down, up);
 }
-/** The shift after the quantizer applied to a note, in semitones: in the
-pattern where there is one to keep, as it is on a roll or with none. */
+/** The shift after the quantizer applied to a pitch, in semitones: in the
+pattern where there is one to keep, from the note of it nearest the pitch
+(`nearestInScale`, never rounded to a semitone first), as it is on a roll or
+with none. */
 inline float shiftAfterSnap(const Scale& sc, float note, int semis, bool back = false) {
 	if (semis == 0)
 		return note;
 	if (!sc.any() || sc.spread)
 		return note + (float)(back ? -semis : semis);
 	const int deg = scaleDegrees(sc, semis);
-	return (float)stepInScale(sc, snapToScale(wholeOf(note), sc), back ? -deg : deg);
+	return (float)stepInScale(sc, nearestInScale(note, sc), back ? -deg : deg);
 }
 /** The same of a whole note, which stays whole: a note that is a count from
 the start is shifted as one, and never rounded again. */

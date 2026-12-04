@@ -145,6 +145,8 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		KEYS_OCT_PARAM, // the keyboard's octaves, set by its shift stroke
 		ROLL_OCT_PARAM, // the roll's, likewise
 		EXPANDED_PARAM, // whether the keyboard has ever shown more than its first octave
+		OUT_VARIANT_PARAM, // the OUT jack's variant while a Seq steps me, its arrows' alone, a CV's (`stepJacks`)
+		IN_VARIANT_PARAM,  // and the IN jack's (`stepIns`)
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -575,6 +577,13 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		configInput(IN_INPUT, "Voltage");
 		cv.bind(inputs[IN_INPUT]);
 		configOutput(CV_OUTPUT, "Quantized");
+		// A step's variants, a CV's: under a Seq, OUT a trigger as a
+		// playhead lands, and IN lent to JUMP, the cable then quantizing
+		// nothing, as though it were not there.
+		configSwitch(OUT_VARIANT_PARAM, 0.f, STEP_OUTS - 1, STEP_OUT, "Output variant", {"OUT", "TRG"});
+		stepJacks(CV_OUTPUT, OUT_VARIANT_PARAM);
+		configSwitch(IN_VARIANT_PARAM, 0.f, STEP_INS - 1, STEP_SET, "Input variant", {"SET", "JUMP"});
+		stepIns(IN_VARIANT_PARAM);
 	}
 
 
@@ -619,7 +628,10 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		retipParam(this, DIVBEND_PARAM, {"Spacing", harmonics ? BEND_HARMONIC_LESSON : BEND_LESSON, bendGestures()});
 	}
 	/** With a pitch in its jack the output is that pitch snapped; with none
-	it is the lit keys themselves, a chord. */
+	it is the lit keys themselves, a chord. Under a Seq the jacks say their
+	variants, a CV's (`stepInTip`, `stepOutTip`), and IN in SET says the step
+	plays what OUT gives, a Qnt walked still quantizing its own cable
+	(`Cartridge::ownCable`). */
 	void retipAll() override {
 		retipKeys();
 		const bool snapping = jackLiveNow();
@@ -647,9 +659,12 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		                       : empty ? "With no key lit, passed to OUT as it is."
 		                       : snapping ? "Snapped at OUT to the nearest lit key."
 		                                  : "Snapped at OUT to the nearest lit key. Empty, OUT gives the lit keys as a chord.";
-		retipIn(this, IN_INPUT, {"Voltage", inLesson});
+		const std::string in = std::string(inLesson) + (snapping && steppedNow() ? " The SEQ to its right plays that as this step." : "");
+		retipIn(this, IN_INPUT, stepInTip(stepInShown(), {"Voltage", in.c_str()}));
+		const int outVariant = stepOutShown();
+		const auto out = [&](const Tip& own) { retipOut(this, CV_OUTPUT, stepOutTip(outVariant, own)); };
 		if (none) {
-			retipOut(this, CV_OUTPUT, {"Unquantized", snapping ? "" : "Silent: IN is empty."});
+			out({"Unquantized", snapping ? "" : "Silent: IN is empty."});
 			return;
 		}
 		if (now.divides()) {
@@ -658,7 +673,7 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 			                                                  : string::f("The first %d harmonics as a chord.", shown))
 			                         : snapping ? string::f("IN snapped to the %d parts.", (int)now.divs)
 			                                    : string::f("The first %d lines as a chord.", shown);
-			retipOut(this, CV_OUTPUT, {"Divided", desc.c_str()});
+			out({"Divided", desc.c_str()});
 			return;
 		}
 		// A chord is a channel a note and a cable carries sixteen, so more
@@ -667,9 +682,9 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		const int lit = now.count();
 		const std::string chord = lit > NOTES ? string::f("The lowest %d of the %d lit keys as a chord.", NOTES, lit)
 		                                      : std::string("The lit keys as a chord.");
-		retipOut(this, CV_OUTPUT, {empty ? "Unquantized" : snapping ? "Quantized" : "Chord",
-		         snapping ? (empty ? "No key lit: passes IN as it is." : "IN snapped to the nearest lit key.")
-		                  : (empty ? "No key lit and IN empty: silent." : chord.c_str())});
+		out({empty ? "Unquantized" : snapping ? "Quantized" : "Chord",
+		     snapping ? (empty ? "No key lit: passes IN as it is." : "IN snapped to the nearest lit key.")
+		              : (empty ? "No key lit and IN empty: silent." : chord.c_str())});
 	}
 
 	/** The colour a key is sounding in: a playhead's, or my own signal's
@@ -1142,7 +1157,14 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 		at = nearestNote(scale, sane(v) * 12.f + (float)transposeWork, span);
 		return scale.tunedVolts(at.note);
 	}
+	/** My jack, as the variant says: under TRG the trigger (`writeStepJack`),
+	what OUT would give worked out still, since the lights of my own cable's
+	notes come with it; OUT what it gives. */
 	void publishJack() override {
+		publishOwn();
+		stepJackWrites();
+	}
+	void publishOwn() {
 		const bool ownPitch = ownCable();
 		nOwn = 0;
 		nOwnBands = 0;
@@ -1202,7 +1224,7 @@ struct Qnt final : Cartridge, QuantFace, Probe {
 	// How wide the jack is meant to be, which an uncabled port does not
 	// keep, for its glow (`channelsMeant`).
 	int jackWidth = 1;
-	int channelsMeant(int jack) override { return jack == CV_OUTPUT ? jackWidth : 1; }
+	int channelsMeant(int jack) override { return jack == CV_OUTPUT ? stepWidth(jackWidth) : 1; }
 	void evaluate(const ProcessArgs& args) override {
 		Cartridge::evaluate(args);
 		// Whether the window it shapes reaches anyone past me: I pass it
@@ -2036,16 +2058,19 @@ inline int modeIndex(int mode) {
 }
 
 /** The plate, its title the mode's word for a moment after the mode changes
-(`ModeFlash`). */
+(`ModeFlash`), or a step jack's variant's after that changes (`StepArrows`),
+whichever was last. */
 struct QntPanel : Panel {
 	ModeFlash flash;
+	StepArrows outs;
 	void see(int mode) { flash.see(mode, modeWord(mode)); }
-	uint64_t version() override { return flash.stamp(); }
+	uint64_t version() override { return flash.stamp() * 4099 + outs.version(); }
 	void draw(const DrawArgs& args) override {
-		drawPlate(args, this, "QNT", mm2px(SCREEN_Y), mm2px(SCREEN_H), flash.word, flash.weight());
-		drawCaption(args.vg, CX, IN_CAP_Y, "IN", INK);
+		const ModeFlash& f = outs.latest(flash);
+		drawPlate(args, this, "QNT", mm2px(SCREEN_Y), mm2px(SCREEN_H), f.word, f.weight());
+		drawCaption(args.vg, CX, IN_CAP_Y, outs.inWord(), INK);
 		drawOutBlock(args.vg, BLOCK_Y, BLOCK_H);
-		drawCaption(args.vg, CX, FOOT_CAP_Y, "OUT", PALE);
+		drawCaption(args.vg, CX, FOOT_CAP_Y, outs.word(), PALE);
 	}
 };
 
@@ -2138,6 +2163,7 @@ struct QntWidget : MemberWidget {
 				qnt->hover();
 		}
 		arrows.show(this);
+		plate->outs.step(this);
 		keepOneMode(block);
 		MemberWidget::step();
 	}
@@ -2292,6 +2318,7 @@ struct QntWidget : MemberWidget {
 		screen->addChild(orient);
 
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), module, Qnt::CV_OUTPUT));
+		plate->outs.add(this, module, Vec(CX, FOOT_Y), Vec(CX, IN_Y), "QNT");
 	}
 };
 

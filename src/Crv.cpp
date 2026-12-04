@@ -106,6 +106,8 @@ struct Crv final : Cartridge, Probe {
 		END_PARAM,   // its own end, the same, which the bend leaves behind from nought to five
 		LINK_PARAM,  // my start joined to the end of the CRV before me, round the block; set by a double click
 		TYPE_PARAM,  // the curve type, bend or spline, turned by a double click on the handle
+		OUT_VARIANT_PARAM, // the OUT jack's variant while a Seq steps me, its arrows' alone
+		IN_VARIANT_PARAM,  // and the IN jack's
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -161,11 +163,12 @@ struct Crv final : Cartridge, Probe {
 		return startGlide.moving() || endGlide.moving() || bendGlide.moving() || Cartridge::wantsTick();
 	}
 	bool everySample(const ProcessArgs& args) override {
+		const bool own = Cartridge::everySample(args); // first, which lends the jack to JUMP
 		const bool land = landing();
 		bool glided = !kept.holding() && startGlide.step(params[START_PARAM].getValue(), args.sampleRate, args.frame, land);
 		glided |= endGlide.step(params[END_PARAM].getValue(), args.sampleRate, args.frame, land);
 		glided |= bendGlide.step(params[SHAPE_PARAM].getValue(), args.sampleRate, args.frame, land);
-		return Cartridge::everySample(args) || glided;
+		return own || glided;
 	}
 	bool glidesNow() const { return p != pSet || e != eSet || c != cSet; }
 	// The arc I play: worked out by the last of my block and told me, or by
@@ -246,6 +249,10 @@ struct Crv final : Cartridge, Probe {
 		configSwitch(TYPE_PARAM, 0.f, 1.f, SPLINE_FRESH ? 1.f : 0.f, "Curve type", {"Bend", "Spline"});
 		configInput(IN_INPUT, "Phase");
 		cv.bind(inputs[IN_INPUT]);
+		configSwitch(OUT_VARIANT_PARAM, 0.f, STEP_OUTS - 1, STEP_OUT, "Output variant", {"OUT", "TRG"});
+		stepJacks(OUT_OUTPUT, OUT_VARIANT_PARAM);
+		configSwitch(IN_VARIANT_PARAM, 0.f, STEP_INS - 1, STEP_SET, "Input variant", {"SET", "JUMP"});
+		stepIns(IN_VARIANT_PARAM);
 		configOutput(OUT_OUTPUT, "Curve");
 		for (int i = 0; i < MAX_LANES; i++) {
 			alongNow[i].store(-1.f, std::memory_order_relaxed);
@@ -282,6 +289,10 @@ struct Crv final : Cartridge, Probe {
 	bool inBond() const { return claimed() || ((int)slots.size() > S_PEER && child(S_PEER)); }
 	/** LINK or TYPE, a switch as set: the one way either is read. */
 	bool switchOn(int param) { return params[param].getValue() > 0.5f; }
+	/** Randomize rolls the points and the shape, never a join, which parts
+	or makes the run, or the curve's type: what a rig is made of stands,
+	what it plays is rolled. */
+	bool rolled(int p) override { return p == START_PARAM || p == SHAPE_PARAM || p == END_PARAM; }
 	/** Whether a CRV stands on my right: then it is the one that says. */
 	bool chained() const { return (told() & tree::TOLD_CHAINED) != 0; }
 
@@ -300,7 +311,19 @@ struct Crv final : Cartridge, Probe {
 		bonded = inBond();
 		// IN holds my start in a bond, and pulled leaves it where it held it.
 		const bool startCabled = bonded && cv.live();
-		keepWhatTheCableLeft(kept, START_PARAM, startCabled);
+		// The bond gone with the cable still in, IN reads the place along
+		// the arc: no cable was let go, so the start keeps nothing, as a
+		// jack lent to JUMP keeps nothing, and plays as a CRV built alone,
+		// standing on its own start at once as a rig re-formed stands
+		// (`Glide`): the glide rests on the cable's line, and nothing would
+		// stir it toward a param that never moved.
+		if (!bonded && cv.live()) {
+			if (kept.holding())
+				startGlide.jump(params[START_PARAM].getValue());
+			kept = CableLeft();
+		}
+		else
+			keepWhatTheCableLeft(kept, START_PARAM, startCabled);
 		if (startCabled)
 			kept.liveTravel = travelOf(cv.get());
 		const float startSet = startCabled ? kept.liveTravel : kept.owed() ? kept.letGo : params[START_PARAM].getValue();
@@ -387,11 +410,13 @@ struct Crv final : Cartridge, Probe {
 	}
 	float act(Signal& s, int color, int* value) override { return outVolts * 12.f; }
 	void publishJack() override {
+		if (stepJackWrites())
+			return;
 		outputs[OUT_OUTPUT].setChannels(nOut);
 		for (int ch = 0; ch < nOut; ch++)
 			outputs[OUT_OUTPUT].setVoltage(outPoly[ch], ch);
 	}
-	int channelsMeant(int jack) override { return jack == OUT_OUTPUT ? nOut : 1; }
+	int channelsMeant(int jack) override { return jack == OUT_OUTPUT ? stepWidth(nOut) : 1; }
 
 	void standsAt(int lane, float along) override {
 		written();
@@ -451,7 +476,7 @@ struct Crv final : Cartridge, Probe {
 	}
 	/** Alone, IN may carry a channel a voice; bonded it is the start, one
 	value. */
-	int channelsHeard(int input) const override { return input == IN_INPUT && !inBond() ? PORT_MAX_CHANNELS : 1; }
+	int channelsHeard(int input) const override { return input == IN_INPUT && !inBond() ? PORT_MAX_CHANNELS : jumpHeard(1); }
 
 	/** What the last of my block reads of me, the arc it told me, and my
 	jack, every channel of it, as a reader of my channels takes them. */
@@ -576,7 +601,7 @@ struct Crv final : Cartridge, Probe {
 	of a held start, read by a stroke's lock on either half of the point
 	(`ArcPoint::locked`, through `endHeldUi` for an end joined to it), by the
 	words and by the value shown. */
-	bool startHeld() { return relaxed(bondedNow) && cv.plugged(); }
+	bool startHeld() { return relaxed(bondedNow) && pluggedNow(); }
 	/** My start as it stands in force, as a param: the param, or while IN
 	holds it the point IN puts it at, as the engine published it (the
 	snapshot's `a`), so an end parted from it stays where the point was seen
@@ -586,6 +611,14 @@ struct Crv final : Cartridge, Probe {
 		if (startHeld() && snapshot(a))
 			return clamp((a.a + 1.f) * 0.5f, 0.f, 1.f);
 		return params[START_PARAM].getValue();
+	}
+	/** A scene stores my start as it plays: while IN holds it, the point
+	the cable puts it at, never the param hidden under it. */
+	bool heldByCable(int param, float& shown) override {
+		if (param != START_PARAM || !startHeld())
+			return false;
+		shown = startInForce();
+		return true;
 	}
 	/** The end I draw, written beside my params while it is the next start's
 	rather than my own, so a copy of me alone, which joins nothing, ends
@@ -641,12 +674,12 @@ struct Crv final : Cartridge, Probe {
 			// In a rig IN and OUT are the start's, and a SEQ walking the
 			// block plays the curve over one step.
 			const bool stepped = (relaxed(lanesPacked) & 0xf) > 0;
-			retipIn(this, IN_INPUT, {"Start point",
+			retipIn(this, IN_INPUT, stepInTip(stepInShown(), {"Start point",
 			        (string::f("Its volts set the start point, kept between %s and %s V.", loWords.c_str(), hiWords.c_str()) +
-			         (cv.plugged() ? IN_KEEPS : "")).c_str()});
-			retipOut(this, OUT_OUTPUT, {"Start point",
+			         (pluggedNow() ? IN_KEEPS : "")).c_str()}));
+			retipOut(this, OUT_OUTPUT, stepOutTip(stepOutShown(), {"Start point",
 			         stepped ? "A steady voltage; the curve itself plays at the SEQ's OUT, start to end in one step."
-			                 : "A steady voltage: the curve itself does not play here."});
+			                 : "A steady voltage: the curve itself does not play here."}));
 		}
 		else {
 			// A window even about nought: a ramp from nought plays its half.
@@ -656,7 +689,7 @@ struct Crv final : Cartridge, Probe {
 			retipIn(this, IN_INPUT, {"Phase",
 			        string::f("%s V reads the start, %s V the end: a ramp here plays the curve at OUT.%s",
 			                  loWords.c_str(), hiWords.c_str(), half.c_str()).c_str()});
-			retipOut(this, OUT_OUTPUT, {"Curve", cv.plugged() ? "" : "Holds the start point while IN is empty."});
+			retipOut(this, OUT_OUTPUT, {"Curve", pluggedNow() ? "" : "Holds the start point while IN is empty."});
 		}
 		const int place = relaxed(placeUi);
 		const bool block = place > 0;
@@ -746,6 +779,10 @@ std::string ArcPointQuantity::getDisplayValueString() {
 	return decimals(sane(Mapping::placed(u, lo, hi)), 2, 3, true) + " V";
 }
 void ArcPointQuantity::setDisplayValue(float v) {
+	// A point not mine to set takes no typed value, as it takes no drag: an
+	// end joined to the next start, typed there, and a start IN holds.
+	if (end ? !crv->endUsed() : crv->startHeld())
+		return;
 	const float lo = relaxed(crv->loNow), hi = relaxed(crv->hiNow);
 	if (hi != lo)
 		setValue(clamp((v - lo) / (hi - lo), 0.f, 1.f));
@@ -763,12 +800,14 @@ struct ArcZone : GlassZone {
 };
 
 struct CrvPanel : Panel {
+	StepArrows outs;
+	uint64_t version() override { return outs.version(); }
 	void draw(const DrawArgs& args) override {
-		drawPlate(args, this, "CRV", mm2px(ARC_Y), mm2px(ARC_H));
+		drawPlate(args, this, "CRV", mm2px(ARC_Y), mm2px(ARC_H), outs.flash.word, outs.flash.weight());
 		drawCaption(args.vg, CX, seqCapY(4), "SHAPE", INK);
-		drawCaption(args.vg, CX, IN_CAP_Y, "IN", INK);
+		drawCaption(args.vg, CX, IN_CAP_Y, outs.inWord(), INK);
 		drawOutBlock(args.vg, BLOCK_Y, BLOCK_H);
-		drawCaption(args.vg, CX, FOOT_CAP_Y, "OUT", PALE);
+		drawCaption(args.vg, CX, FOOT_CAP_Y, outs.word(), PALE);
 	}
 };
 
@@ -817,10 +856,10 @@ struct ArcFace : Widget {
 	stroker's own round join keeps the line one width through every bend: two
 	strokes, one a screen, each cut at the edge they shared and carried past
 	it on its own heading, would widen the join wherever the two headings
-	differed. The chain's last screen draws it, and the lights on and beside
-	it, since a screen drawn after the line would lay its nought line over it;
-	the others draw neither. A chain's two ends stand inside their screens by
-	half the line, so the ends are drawn whole. */
+	differed. The first screen of the chain Rack draws in a frame draws it,
+	and the lights on and beside it, and under it every screen's nought line
+	(`paintUnder`); the others draw none of it. A chain's two ends stand
+	inside their screens by half the line, so the ends are drawn whole. */
 	void drawChain(NVGcontext* vg, const ArcZone& z, const Arc& mine, NVGcolor myCol) {
 		std::vector<Link> chain;
 		Link lone{this, crv, 0.f, 0.f, box.size.x, mine, myCol};
@@ -852,14 +891,22 @@ struct ArcFace : Widget {
 			const NVGcolor a = L->curveColor(), b = R->curveColor();
 			return a.r == b.r && a.g == b.g && a.b == b.b;
 		};
+		int first = at, last = at;
 		if (at >= 0 && at < (int)run->size()) {
-			if (chained(at, at + 1))
-				return; // the chain's last screen draws it
-			int first = at;
+			// Whichever screen of the chain Rack draws first this frame
+			// draws it, and marks the rest, as the ground's painter does:
+			// Rack skips a module scrolled out of view, so no one screen can
+			// be counted on to be drawn.
+			if (groundPainted(this, CURVE_JOB))
+				return;
 			while (chained(first - 1, first))
 				first--;
-			for (int i = first; i <= at; i++)
+			while (chained(last, last + 1))
+				last++;
+			for (int i = first; i <= last; i++) {
+				markGroundPainted((*run)[i], CURVE_JOB);
 				chain.push_back(linkAt(i));
+			}
 		}
 		else
 			chain.push_back(lone);
@@ -920,7 +967,7 @@ struct ArcFace : Widget {
 			if (c.crv)
 				lightsOf(c);
 		if (at >= 0) {
-			const int lo = at - (int)chain.size(), hi = at + 1;
+			const int lo = first - 1, hi = last + 1;
 			for (int i : {lo, hi})
 				if (crvAt(i)) {
 					Link c = linkAt(i);
@@ -950,8 +997,8 @@ struct ArcFace : Widget {
 	riser of a jump arriving at my start, and the points' triangles. The painter
 	of my chain lays these down for every screen of it before the line,
 	whatever order Rack draws the screens in: Rack draws modules in the order
-	they were made, so a screen made after its chain's last would draw its
-	nought line over the line, and a triangle over it. */
+	they were made, so a screen drawn after the painter would draw its nought
+	line over the line, and a triangle over it. */
 	void paintUnder(NVGcontext* vg) {
 		const ArcZone z(box.size);
 		const Arc a = last;
@@ -1300,8 +1347,9 @@ struct ArcShape : Hovered<ScreenParam> {
 
 struct CrvWidget : MemberWidget {
 	ArcFace* face;
+	CrvPanel* plate = nullptr;
 	CrvWidget(Crv* module) {
-		CrvPanel* panel = new CrvPanel;
+		CrvPanel* panel = plate = new CrvPanel;
 		open(module, panel);
 
 		FlatScreen* screen = createWidget<FlatScreen>(mm2px(Vec(0.f, ARC_Y)));
@@ -1331,6 +1379,7 @@ struct CrvWidget : MemberWidget {
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, seqRowY(4))), module, Crv::SHAPE_INPUT));
 		addInput(createInputCentered<InPort>(mm2px(Vec(CX, IN_Y)), module, Crv::IN_INPUT));
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), module, Crv::OUT_OUTPUT));
+		plate->outs.add(this, module, Vec(CX, FOOT_Y), Vec(CX, IN_Y), "CRV");
 	}
 	/** A CRV new to the rack on its own, from the browser, the swap menu or a
 	duplicate of one CRV, joins nothing, in the undo step that added it: its
@@ -1350,7 +1399,7 @@ struct CrvWidget : MemberWidget {
 		// What only the UI knows of my colour: the cable arriving and the bond.
 		Crv* m = dynamic_cast<Crv*>(module);
 		if (m) {
-			m->inRGB.store(cableColorIn(module, Crv::IN_INPUT), std::memory_order_relaxed);
+			m->inRGB.store(m->pluggedNow() ? cableColorIn(module, Crv::IN_INPUT) : 0u, std::memory_order_relaxed);
 			const std::vector<ModuleWidget*>* run = runOf(this);
 			m->bondedUi.store(run && run->size() > 1, std::memory_order_relaxed);
 			// My place in my block and a spline joined to a spline, for the
@@ -1373,6 +1422,7 @@ struct CrvWidget : MemberWidget {
 			}
 			m->endHeldUi.store(held, std::memory_order_relaxed);
 		}
+		plate->outs.step(this);
 		MemberWidget::step();
 		if (born || !m || APP->event->getDraggedWidget() == this)
 			return;
@@ -1420,7 +1470,7 @@ struct CrvWidget : MemberWidget {
 			Crv* after = crvAt(me + 1) ? crvAt(me + 1) : crvAt(first);
 			if (before && after && before != m && after != m && before != after &&
 			    after->switchOn(Crv::LINK_PARAM))
-				set(before, Crv::END_PARAM, after->params[Crv::START_PARAM].getValue());
+				set(before, Crv::END_PARAM, after->startInForce());
 		}
 		pushJoined(all, fresh, true);
 		m->wake();

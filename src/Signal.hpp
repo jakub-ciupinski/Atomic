@@ -101,6 +101,12 @@ struct Mapping {
 	// range again on its own keys (`Qnt::shape`).
 	int8_t laneMode = 0;
 	Cartridge* atnNode = nullptr;
+	// Which range that Atn would lay again, by its count of them
+	// (`Atn::afreshMoves`): the range is the Atn's to work out and is read
+	// through `atnNode`, so without this a range moving under a window that
+	// stood still (an offset past the rails, clamped either way) was no
+	// change to the gate, and the keyboard laying it again never woke.
+	uint32_t atnAfresh = 0;
 
 	bool quantized() const { return scale.any(); }
 	/** Whether the rig here is in pitch: a quantizer is in reach AND has a
@@ -124,7 +130,7 @@ struct Mapping {
 		       same(a.quantNode, b.quantNode) && same(a.quantColor, b.quantColor) && same(a.rollGain, b.rollGain) &&
 		       same(a.rollCents, b.rollCents) && same(a.divOrigin, b.divOrigin) && same(a.divGain, b.divGain) &&
 		       same(a.divCentre, b.divCentre) && same(a.divScale, b.divScale) && same(a.laneMode, b.laneMode) &&
-		       same(a.atnNode, b.atnNode);
+		       same(a.atnNode, b.atnNode) && same(a.atnAfresh, b.atnAfresh);
 	}
 	struct ByValue {
 		template <typename T>
@@ -658,12 +664,6 @@ inline float transStage(Signal& s, const Mapping& win, int semis, float volts) {
 	const float shift = shiftOf(s, win, semis, volts);
 	if (!s.present)
 		return shift;
-	// A pitch past a quantizer moves along its pattern, as a CV's note does,
-	// by the whole semitones the offset is.
-	if (s.musical() && !s.voltage() && win.quantized()) {
-		s.semis = shiftAfterSnap(win.scale, s.semis, semis);
-		return s.semis;
-	}
 	s.semis += shift;
 	if (s.voltage())
 		s.map.preShift += volts;
@@ -894,6 +894,18 @@ struct MemberFace {
 	`across` when it walks the block a member a step, as a Seq set to Across
 	walks Trgs, the one way a block is walked as a whole. */
 	virtual int addLane(int color, bool across) = 0;
+	/** At build, after `addLane`: this member is the leftmost of the block
+	a reader walks, the one place a setting of the whole block is kept. */
+	virtual void leads() {}
+	/** At evaluate, asked of the block's leftmost: whether its lit steps
+	fire a pulse as each lands, or are held as gates while they stand, lit
+	steps side by side one gate. A Trg's corner says which. */
+	virtual bool pulsesSteps() { return true; }
+	/** At evaluate: whether a cable sets my steps (a Trg's IN, or a Poly's
+	channels feeding it), so what they show on a sample may be what a cable
+	carried a sample before, the reader's landing decided a sample late
+	(`Seq::decideLate`). */
+	virtual bool stepsCabled() { return false; }
 	/** At evaluate: a playhead stands here, in this lane and colour, and
 	`value` is what it sounded through this member. */
 	virtual void read(int lane, int color, int value) = 0;
@@ -903,8 +915,14 @@ struct MemberFace {
 	ending on frame `until`. `began` is the reader's serial of steps begun
 	and `again` says the landing was re-aimed inside its window with no step
 	begun, so a ring already fired for that serial in this lane is not fired
-	twice, as the reader's own jack does not (one pulse, one decision). */
-	virtual void struck(int lane, int sub, int64_t until, uint32_t began, bool again) {}
+	twice, as the reader's own jack does not (one pulse, one decision).
+	`held` says the block holds its lit steps as gates (`pulsesSteps`), so
+	nothing fires on the landing and a Trg's ring does not bloom. */
+	virtual void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) {}
+	/** At evaluate, after `read`: a preview has just come onto me in this
+	lane, which fires a step's TRG once as a landing does, its trigger ending
+	on frame `until` (`Cartridge::writeStepJack`). */
+	virtual void previewed(int lane, int64_t until) {}
 	/** At evaluate: the walk's own step stands here, before a PHASE turn
 	carried the playhead on, in this lane: where the halo goes while the line
 	goes where `read` says. A Seq with no turn anchors where it reads. `sub`

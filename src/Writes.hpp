@@ -39,6 +39,16 @@ inline bool structural(history::Action* a) {
 	});
 }
 
+/** Whether an undo step changed what stands where: a module moved, added,
+removed or bypassed, alone or among others; a cable alone never does,
+since a cable never takes a module out of the rig. */
+inline bool movesModules(history::Action* a) {
+	return anyAction(a, [](history::Action* b) {
+		return dynamic_cast<history::ModuleMove*>(b) || dynamic_cast<history::ModuleAdd*>(b) ||
+		       dynamic_cast<history::ModuleBypass*>(b);
+	});
+}
+
 /** The last undo step, if a hand pushed it and nothing has been undone
 past it, and how long ago it appeared. */
 inline history::Action* freshStep(double& age) {

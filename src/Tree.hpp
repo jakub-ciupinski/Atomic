@@ -392,6 +392,13 @@ struct Node {
 	/** The mark a node's own ramp makes, its fine tick: it is to run, and
 	for the fraction alone unless something else marks it too. */
 	void markRamp() { dirty = true; }
+	/** Marked for a whole wake by an ask that reaches me by no edge of the
+	tree: a step's JUMP heard for a Seq walking it (`Cartridge::hearJumps`),
+	which a child's answer never carries, its value being the same before
+	and after. Said here as well (`jumpOwed`), so a Seq with no jump
+	waiting asks none of its members whether one waits (`Seq::jumpHeard`). */
+	void markJump() { dirty = whole = jumpOwed = true; }
+	bool jumpOwed = false;
 	/** Another node has written into me in this wake: a lane, a playhead,
 	a reader's colour, a lit key, an arc told, a use said. Every such write
 	calls it, because it is the only way the host learns that a node it

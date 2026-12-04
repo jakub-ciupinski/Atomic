@@ -92,18 +92,18 @@ inline NVGcolor modColor(uint32_t rgb, NVGcolor own) {
 	return rgb && !dev().oldColors ? fromRGB(rgb) : own;
 }
 /** The cables stacked in an input as a `Stack` counts them: in the order
-the rack holds them, at most `Stack::MAX`, each from a module (`sourced`).
+the rack holds them, at most `Stack::CABLES`, each from a module (`sourced`).
 The one list both the engine's count of a row's cable (`publishStack`) and
 the hover's glow on it (`glowCable`) are read against, so the two never
 count differently. */
 struct Stacked {
-	const CableIn* at[Stack::MAX];
+	const CableIn* at[Stack::CABLES];
 	int n = 0;
 };
 inline Stacked stackCables(Module* m, int input) {
 	Stacked kept;
 	for (const CableIn& c : cablesIn(m, input))
-		if (kept.n < Stack::MAX && c.sourced)
+		if (kept.n < Stack::CABLES && c.sourced)
 			kept.at[kept.n++] = &c;
 	return kept;
 }

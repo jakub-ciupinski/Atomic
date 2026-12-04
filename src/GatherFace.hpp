@@ -4,7 +4,8 @@
 #include "Panel.hpp"
 #include "Stack.hpp"
 
-/** The face a Poly and a Mix share: sixteen rows down the body, and over them,
+/** The face a Poly and a Mix share: sixteen rows down the body, a Mix's
+past fifteen channels shrinking to fit, and over them,
 while there is anything to its left to choose among, a strip naming what it
 gathers. A stroke
 on the strip, or its arrows, step through what it may gather, the nearest
@@ -17,20 +18,42 @@ gatherer has no strip and its rows have the whole body, as they always had. */
 namespace rig {
 
 /** The rows of the body, the strip's or none at the top, in one place so the
-screen and the hand over it agree. */
+screen and the hand over it agree. The body has sixteen seats of one pitch;
+a gatherer's sources sit in its first `seats` and its own rows (a Mix's sum)
+in the rest. While there are more sources than seats (`n`, up to
+`sources`), the sources' rows shrink evenly to share the seats' height, each
+bar the same part of its row, so the gatherer's own rows keep their size and
+place. Row `c` counts the sources first and the gatherer's own after
+`sources`, as the params do. */
 struct GatherRows {
 	static constexpr float STRIP_MM = 4.5f;
-	float top, pitch, inset, h, strip;
-	GatherRows(Vec size, bool withStrip) {
+	static constexpr float BAR = 0.55f; // a bar's part of its row, the rest the gap
+	float top, pitch, inset, strip;
+	int sources, seats;
+	int laid;       // the sources' rows laid: the seats, or every source past them
+	float srcPitch; // a source row's pitch, the seat's or less
+	GatherRows(Vec size, bool withStrip, int sources = GATHER_MAX, int seats = GATHER_MAX, int n = 0)
+	    : sources(sources), seats(seats) {
 		inset = mm2px(1.6f);
 		top = mm2px(1.5f);
 		strip = withStrip ? mm2px(STRIP_MM) : 0.f;
 		pitch = (size.y - 2 * top - strip) / GATHER_MAX;
-		h = pitch * 0.55f;
+		laid = clamp(n, seats, sources);
+		srcPitch = pitch * seats / laid;
 	}
-	float y(int c) const { return top + strip + c * pitch; } // a row's top
-	float barY(int c) const { return y(c) + (pitch - h) / 2.f; } // its bar's top, centred in the row
+	bool own(int c) const { return c >= sources; } // a gatherer's own row, past its sources'
+	float pitchOf(int c) const { return own(c) ? pitch : srcPitch; }
+	float h(int c) const { return pitchOf(c) * BAR; } // a bar's thickness at full level
+	float y(int c) const { return top + strip + (own(c) ? (seats + c - sources) * pitch : c * srcPitch); } // a row's top
+	float barY(int c) const { return y(c) + (pitchOf(c) - h(c)) / 2.f; } // its bar's top, centred in the row
+	/** Whether row `c` stands on the body: a source's row laid, or my own. */
+	bool shown(int c) const { return c < laid || own(c); }
 };
+/** A gatherer's rows over a body `size`, its sources `n`. */
+template <class G>
+inline GatherRows gatherRows(Vec size, bool withStrip, int n) {
+	return GatherRows(size, withStrip, G::SOURCE_ROWS, G::SEATS, n);
+}
 
 inline bool stripShown(GatherReads* g) { return g && relaxed(g->stripNow); }
 
@@ -40,10 +63,10 @@ stacking `stackCables` lists, or the one cable in IN. A row gathered from
 members has no cable and lights nothing. */
 template <class G>
 inline void glowRowCable(G* g, ModuleWidget* mw, int c) {
-	if (!g || !mw || !relaxed(g->fromJackNow) || c < 0 || c >= std::min(relaxed(g->srcNNow), GATHER_MAX))
+	if (!g || !mw || !relaxed(g->fromJackNow) || c < 0 || c >= std::min(relaxed(g->srcNNow), G::SOURCE_ROWS))
 		return;
 	const Stacked cables = stackCables(mw->module, G::IN_INPUT);
-	const int k = relaxed(g->stackedNow) ? (int)((relaxed(g->cablesNow) >> (4 * c)) & 0xf) : 0;
+	const int k = relaxed(g->stackedNow) ? relaxed(g->cablesNow).at(c) : 0;
 	if (k < cables.n)
 		glowCable(cables.at[k]->id);
 }
@@ -109,6 +132,18 @@ struct GatherRow : Hovered<Base> {
 	void onLeave(const widget::Widget::LeaveEvent& e) override {
 		point(false);
 		Hovered<Base>::onLeave(e);
+	}
+	/** Whether the row's last press flipped a switch (a Poly row's channel,
+	a Mix row's mute or solo, the sum's clearing) rather than beginning a
+	stroke. Rack sends a double click on the second press, after it has
+	flipped the switch again, so a quick second click after a switch's is
+	two clicks and never the reset (`onDoubleClick`). */
+	virtual bool switchPress() { return false; }
+	void onDoubleClick(const widget::Widget::DoubleClickEvent& e) override {
+		if (switchPress())
+			e.consume(this);
+		else
+			Hovered<Base>::onDoubleClick(e);
 	}
 	void onDragEnter(const widget::Widget::DragEnterEvent& e) override { point(true); }
 	void onDragLeave(const widget::Widget::DragLeaveEvent& e) override {
@@ -246,7 +281,7 @@ struct GatherStrip : ScreenButton, Stroke {
 		// is over the strip or its arrows.
 		if (layer == 1 && module && (pointerWithin(this) || pointerWithin(arrow[0]) || pointerWithin(arrow[1])))
 			if (GatherReads* g = reads())
-				for (int c = 0; c < std::min(relaxed(g->srcNNow), GATHER_MAX); c++)
+				for (int c = 0; c < std::min(relaxed(g->srcNNow), GATHER_MOST); c++)
 					pointAtSource(relaxed(g->srcIdNow[c]));
 	}
 	/** A press is only the start of a stroke: a click chooses nothing. */
@@ -314,12 +349,12 @@ struct GatherStrip : ScreenButton, Stroke {
 };
 
 /** The rows and the strip over a body, laid again whenever the strip comes
-or goes. */
+or goes or the rows shrink or grow; a source's row not laid is hidden. */
 struct GatherLayout {
 	Widget* body = nullptr;
 	std::vector<Widget*> rows;
 	GatherStrip* strip = nullptr;
-	int laid = -1;
+	int laidStrip = -1, laidRows = -1;
 	void begin(Widget* b, Module* module, int choiceParam) {
 		body = b;
 		strip = createParam<GatherStrip>(Vec(0.f, 0.f), module, choiceParam);
@@ -331,14 +366,15 @@ struct GatherLayout {
 		rows.push_back(r);
 		body->addChild(r);
 	}
-	void lay(bool withStrip) {
-		if ((int)withStrip == laid)
+	void lay(const GatherRows& r, bool withStrip) {
+		if ((int)withStrip == laidStrip && r.laid == laidRows)
 			return;
-		laid = withStrip;
-		const GatherRows r(body->box.size, withStrip);
+		laidStrip = withStrip;
+		laidRows = r.laid;
 		for (int c = 0; c < (int)rows.size(); c++) {
 			rows[c]->box.pos = Vec(0.f, r.y(c));
-			rows[c]->box.size = Vec(body->box.size.x, r.pitch);
+			rows[c]->box.size = Vec(body->box.size.x, r.pitchOf(c));
+			rows[c]->visible = r.shown(c);
 		}
 		strip->box.pos = Vec(r.inset, r.top);
 		strip->box.size = Vec(body->box.size.x - 2 * r.inset, r.strip);
@@ -383,7 +419,7 @@ inline GatheredBy gatheredBy(ModuleWidget* me) {
 		GatherReads* g = dynamic_cast<GatherReads*>(m);
 		if (!g)
 			continue;
-		const int rows = std::min(relaxed(g->srcNNow), GATHER_MAX);
+		const int rows = std::min(relaxed(g->srcNNow), GATHER_MOST);
 		for (int r = 0; r < rows; r++)
 			if (relaxed(g->srcIdNow[r]) == id) {
 				by.kind = m->manifestId();
@@ -397,8 +433,8 @@ inline GatheredBy gatheredBy(ModuleWidget* me) {
 
 /** A row's bar colour: the source's own where it publishes one, else the
 row's packed colour (`gatheredColor`), four bits a row in `cols`. */
-inline NVGcolor gatheredRowColor(uint32_t rgb, uint64_t cols, int c) {
-	return rgb ? fromRGB(rgb) : gatheredColor((int)((cols >> (4 * c)) & 0xf));
+inline NVGcolor gatheredRowColor(uint32_t rgb, const RowNibbles& cols, int c) {
+	return rgb ? fromRGB(rgb) : gatheredColor(cols.at(c));
 }
 /** How faint a row left out of the jack, or at nothing in the sum, is. */
 constexpr float GATHER_FAINT = 0.22f;
@@ -414,15 +450,16 @@ template <class G, int BARS>
 struct GatherBody : Screen {
 	G* module = nullptr;
 	int n;
-	uint64_t cols = 0;
+	RowNibbles cols;
 	float foot[BARS] = {}, top[BARS] = {}; // each bar's span, below nought and above it
 	GatherBody(int previewN, std::initializer_list<float> previewFoot, std::initializer_list<float> previewTop) : n(previewN) {
 		std::copy(previewFoot.begin(), previewFoot.end(), foot);
 		std::copy(previewTop.begin(), previewTop.end(), top);
 	}
 	virtual void drawBody(NVGcontext* vg, const GatherRows& r) = 0;
-	void drawLayer(const DrawArgs& args, int layer) override {
-		Screen::drawLayer(args, layer);
+	/** The bars, in the lit layer, under the rows and their jacks
+	(`Screen::paintOwn`). */
+	void paintOwn(const DrawArgs& args, int layer) override {
 		if (layer != 1)
 			return;
 		if (module) {
@@ -431,15 +468,15 @@ struct GatherBody : Screen {
 			for (int c = 0; c < BARS; c++)
 				unpackSpan(relaxed(module->shown[c]), foot[c], top[c]);
 		}
-		drawBody(args.vg, GatherRows(box.size, stripShown(module)));
+		drawBody(args.vg, gatherRows<G>(box.size, stripShown(module), n));
 	}
-	/** Every source's row: `bar(c, colour)` for one with a source, a ghost
-	past the count. */
+	/** Every source's row laid: `bar(c, colour)` for one with a source, a
+	ghost past the count. */
 	template <typename F>
 	void walk(NVGcontext* vg, const GatherRows& r, F bar) {
-		for (int c = 0; c < G::SOURCE_ROWS; c++) {
+		for (int c = 0; c < r.laid; c++) {
 			if (c >= n) {
-				paintEmptyRow(vg, r.inset, r.barY(c), box.size.x - 2 * r.inset, r.h);
+				paintEmptyRow(vg, r.inset, r.barY(c), box.size.x - 2 * r.inset, r.h(c));
 				continue;
 			}
 			bar(c, gatheredRowColor(module ? relaxed(module->rgbNow[c]) : 0, cols, c));
@@ -448,8 +485,8 @@ struct GatherBody : Screen {
 	/** Row `c`'s bar, as thick as `level` of the row, and at nothing a faint
 	line that still shows its span. */
 	void paintBar(NVGcontext* vg, const GatherRows& r, int c, NVGcolor cc, float level) {
-		const float t = std::max(LINE_PX, r.h * level);
-		drawSpanBar(vg, r.inset, r.barY(c) + (r.h - t) / 2.f, box.size.x - 2 * r.inset, t, foot[c] / 10.f, top[c] / 10.f,
+		const float t = std::max(LINE_PX, r.h(c) * level);
+		drawSpanBar(vg, r.inset, r.barY(c) + (r.h(c) - t) / 2.f, box.size.x - 2 * r.inset, t, foot[c] / 10.f, top[c] / 10.f,
 		            level > 0.f ? cc : color::alpha(cc, GATHER_FAINT));
 	}
 };
@@ -481,7 +518,8 @@ struct GatherWidget : MemberWidget {
 	void step() override {
 		if (gatherer && publishStack(gatherer->stack, gatherer, M::IN_INPUT))
 			gatherer->wake();
-		face.lay(stripShown(gatherer));
+		const bool withStrip = stripShown(gatherer);
+		face.lay(gatherRows<M>(body->box.size, withStrip, gatherer ? relaxed(gatherer->srcNNow) : 0), withStrip);
 		MemberWidget::step();
 	}
 	GatherWidget(M* module, const char* title) {
@@ -498,20 +536,20 @@ struct GatherWidget : MemberWidget {
 		addChild(body);
 		face.begin(body, module, M::GATHER_PARAM);
 	}
-	/** The rows over the body, laid as it lays its bars: `n` of them on the
-	params from `firstParam`. */
+	/** The rows over the body, laid as it lays its bars: `n` of them, row
+	`c` on param `paramOf(c)`. */
 	template <class R>
-	void addRows(int n, int firstParam) {
+	void addRows(int n, int (*paramOf)(int)) {
 		const float inset = GatherRows(body->box.size, false).inset;
 		for (int c = 0; c < n; c++) {
-			R* r = createParam<R>(Vec(), gatherer, firstParam + c);
+			R* r = createParam<R>(Vec(), gatherer, paramOf(c));
 			r->inset = inset;
 			r->index = c;
 			face.add(r);
 		}
 	}
 	void close(int outputId) {
-		face.lay(false);
+		face.lay(gatherRows<M>(body->box.size, false, 0), false);
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, FOOT_Y)), gatherer, outputId));
 	}
 };

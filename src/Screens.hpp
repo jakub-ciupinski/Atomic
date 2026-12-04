@@ -45,8 +45,14 @@ struct Screen : LedDisplay, GroundPart {
 		paintGroundPart(this, this, args, 0);
 		mineOnly(args, -1);
 	}
+	/** What the screen paints of its own in `layer`, on its glass and
+	under everything standing on it: a gatherer's bars, under the rows that
+	take the hand and the jacks those reveal, so a part over the glass is
+	drawn over what the glass shows. */
+	virtual void paintOwn(const DrawArgs& args, int layer) {}
 	void drawLayer(const DrawArgs& args, int layer) override {
 		paintGroundPart(this, this, args, layer);
+		paintOwn(args, layer);
 		mineOnly(args, layer);
 	}
 };
@@ -335,7 +341,8 @@ struct MarkCell : ParamWidget {
 /** A rate's screen, the one a Clock's division and a Seq's rate are each
 drawn on: the step rate on three cells, the sign on the first, the whole
 number on the other two (`drawCount`), and a pie past the last cell, lit by
-the fraction between whole rates (`pieAt`, `pieMark`). Three cells hold no
+the fraction between whole rates (`pieAt`, `pieMark`), clockwise above x1
+and counter-clockwise below it (`rateFraction`). Three cells hold no
 decimals and drawNumber is the one size, so a fraction is the pie's, and the
 hover gives every decimal of it. A jack sweeping the rate is a bar along the
 foot in its cable's colour; the cells name the rate the hand set, as a Seq's
@@ -511,8 +518,8 @@ struct RateScreen : ScreenParam {
 		const int from = clamp(rateOfValue(pq->getValue()), loH, hiH);
 		if (onPie) {
 			const int to = clamp(pieStep(from, took), loH, hiH);
-			if (to == from || !rateHasFraction(to) || pieStep(to, took > 0 ? 1 : -1) == to)
-				dragAccum = 0.f; // at either end of the fraction, no travel kept past it
+			if (to == from || pieStep(to, took > 0 ? 1 : -1) == to)
+				dragAccum = 0.f; // at either end of the pie's span, no travel kept past it
 			landStep(pq, valueOfRate(to), lo, hi);
 			Hand::readout(this, pq->getDisplayValueString());
 			return;
@@ -535,14 +542,21 @@ struct RateScreen : ScreenParam {
 	shift a ten-thousandth, on its own grid first as the cells' fine strokes
 	land; the whole part and the side, x or slash, kept, so the fraction
 	stops at nought and one step short of the next whole rate, x3 to x3.99,
-	/2 to /2.99. Up is more of the pie lit. */
+	/2 to /2.99. Up is faster, as on the cells: on the x side more of the
+	pie lit, on the slash side less. And x1 is /1, the one whole rate both
+	sides share, so its pie works both ways: up to x1.99 and down to /1.99,
+	an octave each way short of a step, the floor mirroring the ceiling. The
+	stroke moves the step rate itself, in which a millionth is a millionth of
+	the number written on either side (`RATE_ONE`), so the slash side's
+	fraction grows as the step rate falls. */
 	int pieStep(int h, int took) {
 		const int unit = !Hand::among(G_RATE_FINE) ? RATE_ONE / 100
 		                 : Hand::among(G_RATE_FINER) ? RATE_ONE / 10000
 		                                             : RATE_ONE / 1000;
-		const int mag = rateMagnitude(h), base = mag / RATE_ONE * RATE_ONE;
-		const int part = gridStep(mag - base, unit, -took, 0, RATE_ONE - unit);
-		return h >= RATE_ONE ? base + part : 2 * RATE_ONE - (base + part);
+		const int w = wholeStepOf(h) * RATE_ONE; // the whole rate stood on, its step rate
+		const int lo = w > RATE_ONE ? w : w == RATE_ONE ? unit : w - RATE_ONE + unit;
+		const int hi = w >= RATE_ONE ? w + RATE_ONE - unit : w;
+		return gridStep(h, unit, -took, lo, hi);
 	}
 	/** The pie's zone, from the last cell's right edge to the screen's, the
 	whole height, where the pie stands (`pieAt`). */
@@ -568,7 +582,7 @@ struct RateScreen : ScreenParam {
 		// The whole part on the two cells after the sign, decimal to 99 and
 		// hex past it with its mark, x64 for x100 up to xFF (`drawCount`).
 		placePie(drawCount(args.vg, box.size, rateMagnitude(h) / RATE_ONE, col, 3, signMark(h >= RATE_ONE ? 'X' : '/'),
-		                   pieMark(rateMagnitude(h) % RATE_ONE, rateFreeOf(module, h) ? RATE_ONE : 0)));
+		                   pieMark(rateFraction(h), rateFreeOf(module, h) ? RATE_ONE : 0)));
 		if (!std::isnan(bar))
 			drawFootBar(args.vg, box.size, bar, modColor(barRGB, col));
 	}

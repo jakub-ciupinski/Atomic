@@ -54,23 +54,30 @@ std::string SlewQuantity::getDisplayValueString() {
 	return slewText(getValue());
 }
 /** A time typed in, kept as typed, inside the ladder's ends: samples where
-it says so ("8 samples", "8 smp"), milliseconds otherwise; "off" or nought
+it says so ("8 samples", "8 smp"), seconds for an s alone ("0.2 s"),
+milliseconds otherwise; "off" or nought
 puts the slew out, its time kept, and a time typed lights it, the switch
 in force where the Seq stands (`Seq::slewSwitch`). A time typed does not
-put the diodes out: the slew lit wins over them anyway (`Seq::bandHere`). */
+put the diodes out: the slew lit wins over them anyway (`Seq::bandHere`).
+The time and the switch are one undo, folded by the lamp (`TypedSwitch`). */
 void SlewQuantity::setDisplayValueString(std::string s) {
 	Seq* m = dynamic_cast<Seq*>(module);
+	if (m) {
+		typed.note(m, paramId);
+		typed.note(m, m->slewSwitch());
+	}
 	const double x = std::atof(s.c_str());
 	if (!(x > 0.0)) {
 		if (m)
 			m->params[m->slewSwitch()].setValue(0.f);
 		return;
 	}
-	const bool samples = s.find('s') != std::string::npos && s.find("ms") == std::string::npos;
 	// At the rate the engine runs at, so a time in samples and one in
 	// milliseconds are on one line.
+	const bool samples = s.find("sa") != std::string::npos || s.find("smp") != std::string::npos;
+	const bool seconds = !samples && s.find('s') != std::string::npos && s.find("ms") == std::string::npos;
 	const float rate = APP && APP->engine ? APP->engine->getSampleRate() : 48000.f;
-	setValue(Seq::slewPlaceOf(samples ? x : x * rate / 1000.0, rate));
+	setValue(Seq::slewPlaceOf(samples ? x : x * rate / (seconds ? 1.0 : 1000.0), rate));
 	if (m)
 		m->params[m->slewSwitch()].setValue(1.f);
 }
@@ -168,7 +175,8 @@ struct SeqPanel : Panel {
 		       (module->phasedShown() ? 8 : 0) | (relaxed(module->routeNow) ? 16 : 0) |
 		       (relaxed(module->overAtnNow) || relaxed(module->overQntNow) ? 32 : 0) |
 		       (module->triggersShown() ? 64 : 0) | (rateFreeOf(module, module->rateSet()) ? 128 : 0) |
-		       (module->slewShown() ? 256 : 0) | (module->bandShown() ? 512 : 0) | (module->overShown() ? 1024 : 0);
+		       (module->slewShown() ? 256 : 0) | (module->bandShown() ? 512 : 0) | (module->overShown() ? 1024 : 0) |
+		       ((uint64_t)module->pulseJack() << 11) | (module->heldShown() ? 1u << 14 : 0);
 	}
 	void draw(const DrawArgs& args) override {
 		NVGcontext* vg = args.vg;
@@ -187,9 +195,8 @@ struct SeqPanel : Panel {
 		// a Clock's BPM, CLK, RATE, RESET and RUN. The Seq's own clock is there whether or not a block is
 		// walked. RATE is FM while the rate is free, its pie showing, the jack
 		// then a volt an octave at audio rate.
-		// The pulse jack is the end of the cycle, except with a cable in
-		// PHASE, that being the one thing that moves the step without the
-		// count moving.
+		// The pulse jack is named by its variant, EOC, STEP or TIE, the
+		// arrows round it the user's choice (`Seq::PulseJack`).
 		drawCaption(vg, CX, seqCapY(1), "CLK", INK);
 		drawCaption(vg, CX, seqCapY(2), rateJackCaption(module && rateFreeOf(module, module->rateSet())), INK);
 		drawCaption(vg, CX, seqCapY(3), "RESET", INK);
@@ -218,13 +225,14 @@ struct SeqPanel : Panel {
 		if (!module || module->overShown())
 			tabs.push_back(SEQ_OVER_TAB);
 		drawOutBlock(vg, SEQ_BLOCK_Y, SEQ_BLOCK_H, tabs);
-		drawCaption(vg, CX, seqCapY(5), (module && module->phasedShown()) ? "STEP" : "EOC", PALE);
+		drawCaption(vg, CX, seqCapY(5), Seq::pulseWord(module ? module->pulseJack() : Seq::PULSE_EOC), PALE);
 		// The jack says what it carries: one channel, or several. Over Trgs,
 		// one a step, it is the hits, and says so: a newcomer patched the
 		// drums from the Trg's own OUT, the pattern as a gate a ring, and
-		// heard nothing move.
+		// heard nothing move. TRIG, or GATE while the block holds its lit
+		// steps as gates (`Seq::heldShown`), the mode its leftmost TRG shows.
 		const bool poly = module && relaxed(module->outPoly);
-		drawCaption(vg, CX, seqCapY(6), module && module->triggersShown() ? "TRIG" : poly ? "POLY" : "OUT", PALE);
+		drawCaption(vg, CX, seqCapY(6), module && module->triggersShown() ? module->heldShown() ? "GATE" : "TRIG" : poly ? "POLY" : "OUT", PALE);
 	}
 };
 
@@ -482,6 +490,22 @@ std::string StepQuantity::getString() {
 	Seq* m = dynamic_cast<Seq*>(module);
 	return m && m->stepIdle() ? std::string(SEQ_NOTHING_YET) : HintQuantity::getString();
 }
+/** A step typed. Undriven it is POS; driven, POS moves nothing, so it is a
+jump there, as a drag let go on the step screen is (`StepParam::onDragEnd`),
+landed by the next pulse. */
+void StepQuantity::setDisplayValue(float v) {
+	const int n = head ? head->shownCount() : 0;
+	if (n <= 1)
+		return;
+	const float step = clamp(v - 1.f, 0.f, (float)(n - 1));
+	Seq* m = dynamic_cast<Seq*>(module);
+	if (m && m->slavedShown()) {
+		m->jumpClick.store(wholeOf(step), std::memory_order_relaxed);
+		m->wake();
+		return;
+	}
+	setValue(step);
+}
 std::string StepQuantity::getDisplayValueString() {
 	Seq* m = dynamic_cast<Seq*>(module);
 	return m && m->stepIdle() ? std::string(SEQ_NOTHING_YET) : ParamQuantity::getDisplayValueString();
@@ -534,8 +558,10 @@ const float DIR_CELL_W = 0.38f;
 
 struct SeqWidget : MemberWidget {
 	Seq* seq = nullptr;
+	VariantArrows pulses; // round the pulse jack: EOC, STEP or TIE
 	void step() override {
 		recordTake();
+		pulses.show(this);
 		MemberWidget::step();
 	}
 	/** A REC take is one undo: what the recording wrote into
@@ -636,6 +662,16 @@ struct SeqWidget : MemberWidget {
 		square(f, [module]() { return module && relaxed(module->overRoutersNow); });
 		seq = module;
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, SEQ_OUT1_Y)), module, Seq::STEP_OUTPUT));
+		pulses.addAround(
+		    this, Vec(CX, SEQ_OUT1_Y), Seq::PULSE_JACKS, [module]() { return module ? (int)module->pulseJack() : 0; },
+		    [this, module](int to, bool block) {
+			    if (module)
+				    setAlongBlock(this, module, Seq::PULSE_PARAM, (float)to, block,
+				                  std::string("SEQ pulse jack: ") + Seq::pulseWord(to));
+		    },
+		    "EOC a trigger as each cycle begins; STEP one on every step; TIE one on every step that changes the voltage, so a "
+		    "repeated note is tied.",
+		    &G_VARIANT_SEQS);
 		addOutput(createOutputCentered<OutPort>(mm2px(Vec(CX, SEQ_OUT2_Y)), module, Seq::CV_OUTPUT));
 		// The slew, a lamp on the block's right edge beside OUT, lit while
 		// it is on, there only where it acts (`Seq::slewShown`): over CVs

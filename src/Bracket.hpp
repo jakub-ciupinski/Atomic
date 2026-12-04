@@ -838,6 +838,87 @@ inline void setAlongRun(ModuleWidget* mine,
 	g.push(name);
 }
 
+/** Param `param` of `me` set to `v`, or with `block` of every module of its
+kind touching it (`touchingOf`), the block a Seq walks it in, as one undo
+named `name`: a jack's variant set on every step alike or, with command, on
+one step (`StepArrows`). */
+template <class T>
+inline void setAlongBlock(ModuleWidget* mine, T* me, int param, float v, bool block, const std::string& name) {
+	if (!mine || !me)
+		return;
+	GestureChanges g;
+	for (T* m : block ? touchingOf(mine, me) : std::vector<T*>(1, me))
+		if (m->paramQuantities[param]) {
+			g.note(m, param);
+			m->paramQuantities[param]->setValue(v);
+		}
+	g.push(name);
+}
+
+/** A step's jacks' variants, a CV's, a CRV's, a TRG's, a QNT's and an ATN's
+alike: the arrows round its OUT and round its IN, on offer while a Seq steps
+the module, the title saying the word of the variant just set for a moment
+(`ModeFlash`), and the words the jacks' captions read, OUT and IN standing
+alone whatever is set. The widget adds them (`add`) and steps them (`step`),
+its panel draws `flash`, `word` and `inWord`; a panel whose title flashes a
+variant of its own too (the QNT's, the ATN's) draws whichever flash came
+last (`latest`). */
+struct StepArrows {
+	VariantArrows outs, ins;
+	ModeFlash flash;
+	Cartridge* m = nullptr;
+	int inWas = -1;
+	static const char* outWordOf(int v) {
+		static const char* const words[STEP_OUTS] = {"OUT", "TRG"};
+		return words[clamp(v, 0, STEP_OUTS - 1)];
+	}
+	static const char* inWordOf(int v) {
+		static const char* const words[STEP_INS] = {"SET", "JUMP"};
+		return words[clamp(v, 0, STEP_INS - 1)];
+	}
+	const char* word() const { return outWordOf(m ? m->stepOutShown() : STEP_OUT); }
+	/** Of the title's own flash `own` and mine, the one set last. */
+	const ModeFlash& latest(const ModeFlash& own) const { return flash.changedAt > own.changedAt ? flash : own; }
+	/** IN's caption: IN as ever, JUMP while a trigger there jumps. */
+	const char* inWord() const { return m && m->stepInShown() == STEP_JUMP ? inWordOf(STEP_JUMP) : "IN"; }
+	uint64_t version() const {
+		return (flash.stamp() * STEP_OUTS + (uint64_t)(m ? m->stepOutShown() : STEP_OUT)) * STEP_INS +
+		       (uint64_t)(m ? m->stepInShown() : STEP_SET);
+	}
+	template <class T>
+	void add(ModuleWidget* w, T* mod, Vec out, Vec in, const char* title) {
+		m = mod;
+		for (VariantArrows* a : {&outs, &ins})
+			a->offered = [mod]() { return mod && mod->steppedNow(); };
+		// A click sets the whole block, the common wish; command the one step.
+		outs.addAround(
+		    w, out, STEP_OUTS, [mod]() { return mod ? mod->stepOutSet() : STEP_OUT; },
+		    [w, mod, title](int to, bool one) {
+			    if (mod)
+				    setAlongBlock(w, mod, mod->stepOutParam, (float)to, !one, std::string(title) + " out variant: " + outWordOf(to));
+		    },
+		    "Every step of the block: OUT the value; TRG a trigger as a playhead lands, channel n for playhead n.", &G_VARIANT_ONE);
+		ins.addAround(
+		    w, in, STEP_INS, [mod]() { return mod ? mod->stepInSet() : STEP_SET; },
+		    [w, mod, title](int to, bool one) {
+			    if (mod)
+				    setAlongBlock(w, mod, mod->stepInParam, (float)to, !one, std::string(title) + " in variant: " + inWordOf(to));
+		    },
+		    "Every step of the block: SET the cable sets the step; JUMP a trigger sends the SEQ's playhead there, a poly cable's channel n playhead n.", &G_VARIANT_ONE);
+	}
+	void step(Widget* w) {
+		// An older save still owed its steps is mid-load: what they set is
+		// the save's, no change to flash.
+		if (!m || !m->olderSave) {
+			const int o = m ? m->stepOutSet() : STEP_OUT, i = m ? m->stepInSet() : STEP_SET;
+			flash.see(o * STEP_INS + i, inWas >= 0 && i != inWas ? inWordOf(i) : outWordOf(o));
+			inWas = i;
+		}
+		outs.show(w);
+		ins.show(w);
+	}
+};
+
 /** The widget every module of ours is: a ModuleWidget that can be drawn
 with one of its layers stood down, so the DEV module can measure what a
 layer costs.
@@ -1189,6 +1270,7 @@ struct MemberWidget : ModuleWidget, HintSource {
 	makes the writes the engine asked for. */
 	void step() override {
 		if (Member* m = dynamic_cast<Member*>(module)) {
+			m->upgradeOlderSave(); // an older save's steps, once (Layouts.hpp)
 			m->retipAll();
 			makeWrites(m);
 		}
@@ -1249,8 +1331,10 @@ the plugin's first lesson: a RIG to learn from the factory's rigs, stood
 apart to the right of the rig the menu was opened on (`spawnApart`,
 Swap.hpp), so a rig being built is never touched; a new RIG shows the factory
 (`RigWidget::placeShowing`). On a RIG itself there is nothing to spawn, and
-the item is a line saying where its factory rigs are. Under it, the way to
-the plugin's website (the manifest's `pluginUrl`), then the switch for the
+the item is a line saying where its factory rigs are. Under it, the
+module's own page of the manual (its model's `manualUrl`, kept in the
+panels' mode), each film that teaches it, started at its own chapter
+(`filmsFor`, Manual.cpp, one table of films), the way to the plugin's website (the manifest's `pluginUrl`), then the switch for the
 hints, kept in Rack's user folder rather than in a module: anything
 plugin-wide goes in here and never on one module's menu. The GAP's skin is
 the one exception, chosen where it is seen, on any GAP's own menu, and the
@@ -1263,6 +1347,10 @@ inline void appendHelp(ModuleWidget* mw, ui::Menu* menu) {
 		else
 			sub->addChild(createMenuItem("Spawn RIG to learn from factory presets", "",
 			                             whileStanding(w, [](ModuleWidget* o) { spawnApart(o, modelRig); })));
+		const std::string page = w->model->manualUrl;
+		sub->addChild(createMenuItem(w->model->slug + " in the manual", "", [page] { system::openBrowser(page); }));
+		for (const FilmLink& f : filmsFor(w->model->slug))
+			sub->addChild(createMenuItem("Tutorial: " + f.title, f.from, [f] { system::openBrowser(f.url); }));
 		sub->addChild(createMenuItem("Official website", "", [] { system::openBrowser(pluginInstance->pluginUrl); }));
 		sub->addChild(tipBoolMenuItem(
 		    "Hints on the bracket", "Shows keyboard shortcuts on the Atomic bracket.", [] { return hintSettings().bracket; },

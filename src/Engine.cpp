@@ -59,6 +59,7 @@ void Host::buildWatch() {
 	counts.clear();
 	liveCounts.clear();
 	for (Member* m : members) {
+		m->wired();
 		for (size_t i = 0; i < m->inputs.size(); i++) {
 			Input& in = m->inputs[i];
 			// Every jack's channel count, cabled or not: it is a byte, it is
@@ -151,7 +152,7 @@ static inline bool sweep(std::vector<W>& table, std::vector<Member*>& stirs, boo
 		w.last = v;
 		any = true;
 		if (settings)
-			w.owner->settingsMoved = true;
+			w.owner->settingsMove();
 		stir(w.owner, stirs);
 	}
 	return any;
@@ -317,9 +318,13 @@ void Host::bond(Member* self) {
 	tree::build(nodes);
 	// A member whose row is decided by what the parse finds (an Atn standing
 	// alone in its rig, `Atn::standaloneWanted`) asks for another at once, so
-	// no wake plays the row it has just left; twice settles every such
-	// member, a third is a guard.
-	for (int again = 0; again < 3; again++) {
+	// no wake plays the row it has just left. An Atn decides by what its
+	// right reads of it, so a change runs leftwards one Atn a parse: four
+	// unlit Atns before a Seq took four, and with a bound of three the
+	// leftmost stood out of the Seq's block until the control period's look
+	// at `parseStale` found it, the block a step short meanwhile. As many
+	// parses as members settle any row; the bound is only a guard.
+	for (size_t again = 0; again < members.size(); again++) {
 		bool stale = false;
 		for (Member* m : members)
 			stale = stale || m->parseStale();
@@ -413,7 +418,7 @@ void Host::sample(const Module::ProcessArgs& args, bool slow) {
 		bellKnown = true;
 		for (Member* m : members)
 			if (taken(m->poke)) {
-				m->settingsMoved = true;
+				m->settingsMove();
 				stir(m, stirs);
 			}
 		for (Member* m : members)
@@ -431,7 +436,7 @@ void Host::sample(const Module::ProcessArgs& args, bool slow) {
 			Member* r = restarts[i];
 			r->worked = true;
 			r->onRestart();
-			r->settingsMoved = true;
+			r->settingsMove();
 			stir(r, stirs);
 		}
 	// A Clock's RESET jack is the Clock's own business: it sends the reset to
@@ -448,7 +453,7 @@ void Host::sample(const Module::ProcessArgs& args, bool slow) {
 	// very first sample a rig ever computes.
 	if (fresh || !ran)
 		for (Member* m : members) {
-			m->settingsMoved = true;
+			m->settingsMove();
 			stir(m, stirs);
 		}
 	// Everything the sweep marked: dirty, and given its own sample of

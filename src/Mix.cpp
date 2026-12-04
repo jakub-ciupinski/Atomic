@@ -8,11 +8,13 @@
 
 The Poly's mirror: it gathers to its left exactly as a Poly does and from the
 same pool (`gather`, Gather.hpp), the kind of the nearest module to its left
-that no Poly or Mix before it took and every free module of that kind, fifteen
-at most (a Poly takes sixteen), in rig order; and where a Poly packs them into one polyphonic cable,
+that no Poly or Mix before it took and every free module of that kind,
+sixty-four at most (a Poly takes sixteen), in rig order; and where a Poly packs them into one polyphonic cable,
 a Mix adds them into one voltage. The body is a Poly's, a row a source in its
 source's colour, fifteen of them and the sum as the sixteenth, so the two
-bodies are one geometry. Each row is a fader: a drag up or down sets its level
+bodies are one geometry; past fifteen sources their rows shrink evenly to
+share the fifteen rows' height, up to sixty-four, the sum's row keeping its
+size and place (`GatherRows`). Each row is a fader: a drag up or down sets its level
 in the sum, and the row grows thinner as it comes down, to a line at nothing
 that still shows its source's signal; the hover says the level as a
 percentage. The sum row is a fader too, the mix's level, thinning as its rows
@@ -100,7 +102,11 @@ the sum's, after it. */
 const char* const MIX_CHANNEL_LESSON = "Its thickness is the level, its length how far the source moves.";
 const char* const MIX_MASTER_LESSON = "Its thickness is the mix's level, its length how far the mix moves.";
 
-const int ROWS = GATHER_MAX - 1; // the sixteenth row is the sum's
+const int ROWS = GATHER_MOST; // the channels; the sum's row is past them
+/** The channels 2.0.7, the public release, had, whose params keep their ids
+for good, so its saves load as they are: the rows since are appended after
+them (`levelId`). */
+const int ROWS_RELEASED = 15;
 
 /** A channel's level as its tooltip says it: the level set, and "(muted)"
 after it while the row's mute holds it at nothing, the one place a mute is
@@ -112,13 +118,40 @@ struct LevelQuantity : HintQuantity {
 
 struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 	enum ParamId {
-		GATHER_PARAM,                 // what I gather, the strip's choice (`Choice`)
-		ENUMS(LEVEL_PARAM, ROWS), // each row's level in the sum, a drag on its bar
-		SUM_PARAM,                    // the sum's level, a drag on the last bar
-		ENUMS(MUTE_PARAM, ROWS + 1),  // each row's mute and the sum's, apart from its level (`heard`)
-		ENUMS(SOLO_PARAM, ROWS),      // each row's solo; the sum has none (`heard`)
+		// As 2.0.7 had them, for its fifteen rows:
+		GATHER_PARAM,                      // what I gather, the strip's choice (`Choice`)
+		ENUMS(LEVEL_PARAM, ROWS_RELEASED), // each row's level in the sum, a drag on its bar
+		SUM_PARAM,                         // the sum's level, a drag on the last bar
+		ENUMS(MUTE_PARAM, ROWS_RELEASED),  // each row's mute, apart from its level (`heard`)
+		SUM_MUTE_PARAM,                    // the sum's mute
+		ENUMS(SOLO_PARAM, ROWS_RELEASED),  // each row's solo; the sum has none (`heard`)
+		// And appended, the same three for the rows past them:
+		ENUMS(LEVEL_MORE_PARAM, ROWS - ROWS_RELEASED),
+		ENUMS(MUTE_MORE_PARAM, ROWS - ROWS_RELEASED),
+		ENUMS(SOLO_MORE_PARAM, ROWS - ROWS_RELEASED),
 		PARAMS_LEN
 	};
+	/** Row `c`'s level, mute and solo by id, `ROWS` being the sum's row: the
+	one place a row is turned into an id, so no id is worked out anywhere
+	else. */
+	static int levelId(int c) {
+		return c == ROWS ? SUM_PARAM : c < ROWS_RELEASED ? LEVEL_PARAM + c : LEVEL_MORE_PARAM + c - ROWS_RELEASED;
+	}
+	static int muteId(int c) {
+		return c == ROWS ? SUM_MUTE_PARAM : c < ROWS_RELEASED ? MUTE_PARAM + c : MUTE_MORE_PARAM + c - ROWS_RELEASED;
+	}
+	static int soloId(int c) { return c < ROWS_RELEASED ? SOLO_PARAM + c : SOLO_MORE_PARAM + c - ROWS_RELEASED; }
+	/** The row whose level param `id` is, `ROWS` for the sum's, -1 for a
+	param that is no level. */
+	static int levelRow(int id) {
+		if (id == SUM_PARAM)
+			return ROWS;
+		if (id >= LEVEL_PARAM && id < LEVEL_PARAM + ROWS_RELEASED)
+			return id - LEVEL_PARAM;
+		if (id >= LEVEL_MORE_PARAM && id < LEVEL_MORE_PARAM + ROWS - ROWS_RELEASED)
+			return ROWS_RELEASED + id - LEVEL_MORE_PARAM;
+		return -1;
+	}
 	enum InputId {
 		IN_INPUT,
 		INPUTS_LEN
@@ -132,7 +165,8 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 	};
 
 	float sum = 0.f; // the sum of the rows left on, at the sum's level; the last bar meters it
-	static_assert(SUM_PARAM == LEVEL_PARAM + ROWS, "the sum's level is the row after the last");
+	static_assert(SUM_PARAM == 16 && SUM_MUTE_PARAM == 32 && SOLO_PARAM + ROWS_RELEASED == 48,
+	              "2.0.7's ids, for good: its saves load as they are");
 	/** The levels and the switches read off one set of params: my own as
 	they stand, for whoever asks now (`desk`), or a copy taken at one
 	moment, for a sample that must stand by what it read (`stepGlides`).
@@ -141,13 +175,13 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 		Param* p;
 		/** Row `c`'s level, or the sum's for `ROWS`: the level set, which a
 		mute keeps. */
-		float level(int c) const { return clamp(p[LEVEL_PARAM + c].getValue(), 0.f, 1.f); }
+		float level(int c) const { return clamp(p[levelId(c)].getValue(), 0.f, 1.f); }
 		/** Whether row `c`, or the sum for `ROWS`, is muted: a switch of its own
 		beside the level, so a mute keeps the level set and unmuting gives it
 		back. */
-		bool muted(int c) const { return p[MUTE_PARAM + c].getValue() > 0.5f; }
+		bool muted(int c) const { return p[muteId(c)].getValue() > 0.5f; }
 		/** Whether channel `c` is soloed, a switch of its own; never the sum. */
-		bool soloed(int c) const { return c < ROWS && p[SOLO_PARAM + c].getValue() > 0.5f; }
+		bool soloed(int c) const { return c < ROWS && p[soloId(c)].getValue() > 0.5f; }
 		/** Whether a solo stands among the first `rows` rows, the ones with a
 		source: a solo left on a row whose source has gone is on no row a hand
 		can reach to undo it, so it silences nothing. */
@@ -187,7 +221,7 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 	Glide levelGlide[ROWS + 1];
 	/** Under a moving signal I am on the tick for my bars, sample after
 	sample, with every glide standing where its row is heard, and asking
-	seventeen of them so was most of what the tick cost me. So the sample
+	every one of them so was most of what the tick cost me. So the sample
 	that leaves them all standing keeps the params it read, every one, and
 	the rows a solo counts among; while both are as kept, bit for bit,
 	every row is heard as it was and a step would move nothing
@@ -197,6 +231,25 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 	int stoodRows = -1; // minus one: not known to stand
 	bool glidesStand() {
 		return stoodRows == srcN && std::memcmp(params.data(), stoodOn, sizeof stoodOn) == 0;
+	}
+	/** The same on a sample of my tick, which compares the params only
+	where one may have moved: comparing all of them, sixty-four rows' worth
+	under a few sources, every sample I am on the tick for my bars was most
+	of what the bars cost me. A param moves by a hand on my rows, which
+	holds `handOn` while it strokes and pokes me at every write
+	(`settingsSerial`); by a RIG's recall, which lands (`land`); or by
+	anything else that writes it, a MIDI map, an undo, a typed value, which
+	is heard on the control period's frame, when the host's table looks at
+	every param too: as it is whenever I am off the tick. */
+	std::atomic<bool> handOn{false};
+	uint32_t stoodSerial = 0;
+	bool glidesStandAt(int64_t frame, bool land) {
+		if (stoodRows != srcN)
+			return false;
+		if (!land && stoodSerial == settingsSerial && frame % CONTROL_PERIOD != 0 && !relaxed(handOn))
+			return true;
+		stoodSerial = settingsSerial;
+		return std::memcmp(params.data(), stoodOn, sizeof stoodOn) == 0;
 	}
 	bool wantsTick() override {
 		if (Gatherer::wantsTick())
@@ -232,17 +285,17 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 	}
 	bool everySample(const ProcessArgs& args) override {
 		const bool land = landing();
-		const bool glided = !glidesStand() && stepGlides(args, land);
+		const bool glided = !glidesStandAt(args.frame, land) && stepGlides(args, land);
 		return Gatherer::everySample(args) || glided;
 	}
 
 	Mix() {
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
 		for (int c = 0; c <= ROWS; c++) {
-			configParam<LevelQuantity>(LEVEL_PARAM + c, 0.f, 1.f, 1.f, c < ROWS ? string::f("Channel %d", c + 1) : std::string("Master"), "%", 0.f, 100.f);
-			configSwitch(MUTE_PARAM + c, 0.f, 1.f, 0.f, c < ROWS ? string::f("Channel %d mute", c + 1) : std::string("Master mute"), {"Off", "On"});
+			configParam<LevelQuantity>(levelId(c), 0.f, 1.f, 1.f, c < ROWS ? string::f("Channel %d", c + 1) : std::string("Master"), "%", 0.f, 100.f);
+			configSwitch(muteId(c), 0.f, 1.f, 0.f, c < ROWS ? string::f("Channel %d mute", c + 1) : std::string("Master mute"), {"Off", "On"});
 			if (c < ROWS)
-				configSwitch(SOLO_PARAM + c, 0.f, 1.f, 0.f, string::f("Channel %d solo", c + 1), {"Off", "On"});
+				configSwitch(soloId(c), 0.f, 1.f, 0.f, string::f("Channel %d solo", c + 1), {"Off", "On"});
 		}
 		configChoice(this, GATHER_PARAM, true);
 		configInput(IN_INPUT, "Channels");
@@ -276,24 +329,24 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 		retipOut(this, MIX_OUTPUT, {"Mix", out.c_str()});
 		retipChoice();
 		const bool fromJack = relaxed(fromJackNow);
-		const uint64_t kinds = relaxed(kindsNow);
+		const RowNibbles kinds = relaxed(kindsNow);
 		for (int c = 0; c < ROWS; c++) {
 			if (c >= rows) {
-				retipParam(this, LEVEL_PARAM + c, {string::f("Channel %d", c + 1).c_str(), GATHER_EMPTY_ROW, Gestures{}});
+				retipParam(this, levelId(c), {string::f("Channel %d", c + 1).c_str(), GATHER_EMPTY_ROW, Gestures{}});
 				continue;
 			}
 			// A grey row, a fed CV taken off its channel, says so, as a
 			// Poly's does (`GATHER_GREY_ROW`).
 			const std::string lesson = std::string(muteHolds(c) ? MIX_MUTED_LESSON : MIX_CHANNEL_LESSON) +
 			                           (!fromJack && relaxed(rgbNow[c]) == REPLACED_RGB ? std::string(" ") + GATHER_GREY_ROW : std::string());
-			retipParam(this, LEVEL_PARAM + c, {rowFrom(c, cables, fromJack, kinds).c_str(), lesson.c_str(), channelGestures(muted(c), soloed(c))});
+			retipParam(this, levelId(c), {rowFrom(c, cables, fromJack, kinds).c_str(), lesson.c_str(), channelGestures(muted(c), soloed(c))});
 		}
 		retipParam(this, SUM_PARAM, {"Master", muted(ROWS) ? MIX_MUTED_LESSON : MIX_MASTER_LESSON, masterGestures(muted(ROWS), rows > 0)});
 	}
 
-	/** Randomize rolls the levels, never a mute or a solo, the switches
-	standing after every level. */
-	bool rolled(int p) override { return p < MUTE_PARAM; }
+	/** Randomize rolls the levels, never what I gather, a mute or a solo:
+	what a rig is made of stands, what it plays is rolled. */
+	bool rolled(int p) override { return levelRow(p) >= 0; }
 
 	enum { S_READER };
 	ROW_SLOT_IS(M_MIX, S_READER, "reader");
@@ -334,7 +387,7 @@ struct Mix : Gatherer<Mix, ROWS, ROWS + 1> {
 
 std::string LevelQuantity::getUnit() {
 	Mix* m = dynamic_cast<Mix*>(module);
-	const int c = paramId - Mix::LEVEL_PARAM;
+	const int c = Mix::levelRow(paramId);
 	if (!m)
 		return ParamQuantity::getUnit();
 	const int rows = relaxed(m->srcNNow);
@@ -364,9 +417,13 @@ struct MixScreen : GatherBody<Mix, ROWS + 1> {
 				return;
 			paintBar(vg, r, c, cc, module ? module->level(c) : 1.f);
 			if (solo && c < ROWS) {
-				const float cy = r.barY(c) + r.h / 2.f;
-				paintArrow(vg, r.inset / 2.f, cy, ARROW_RIGHT, cc);
-				paintArrow(vg, box.size.x - r.inset / 2.f, cy, ARROW_LEFT, cc);
+				// A shrunk row's pointers shrink with it, so two soloed
+				// neighbours' never touch; a full row's are as ever.
+				const float cy = r.barY(c) + r.h(c) / 2.f;
+				const float k = std::min(1.f, r.srcPitch / r.pitch);
+				const float len = mm2px(ARROW_LEN) * k, half = mm2px(ARROW_HALF) * k;
+				paintArrow(vg, r.inset / 2.f, cy, ARROW_RIGHT, cc, len, half);
+				paintArrow(vg, box.size.x - r.inset / 2.f, cy, ARROW_LEFT, cc, len, half);
 			}
 		};
 		walk(vg, r, bar);
@@ -432,11 +489,11 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 		if (!m)
 			return;
 		ownStroke = true;
-		own.note(m, Mix::LEVEL_PARAM + index);
-		own.note(m, Mix::MUTE_PARAM + index);
+		own.note(m, Mix::levelId(index));
+		own.note(m, Mix::muteId(index));
 		if (!keepLevel)
-			m->paramQuantities[Mix::LEVEL_PARAM + index]->setValue(0.f);
-		m->paramQuantities[Mix::MUTE_PARAM + index]->setValue(0.f);
+			m->paramQuantities[Mix::levelId(index)]->setValue(0.f);
+		m->paramQuantities[Mix::muteId(index)]->setValue(0.f);
 		wake();
 	}
 	void onButton(const ButtonEvent& e) override {
@@ -454,7 +511,7 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 			// own switch, its level kept, so a second click gives the
 			// level back.
 			press = MUTE;
-			paintBegin(this, m, Mix::MUTE_PARAM + index, m->muted(index) ? 0.f : 1.f);
+			paintBegin(this, m, Mix::muteId(index), m->muted(index) ? 0.f : 1.f);
 		}
 		else if (m && left && channel && Hand::in(G_MIX_SOLO, e.mods)) {
 			// The row's solo flipped, every solo noted for the hold's one
@@ -463,8 +520,8 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 			scanned = false;
 			own.was.clear();
 			for (int c = 0; c < ROWS; c++)
-				own.note(m, Mix::SOLO_PARAM + c);
-			m->paramQuantities[Mix::SOLO_PARAM + index]->setValue(m->soloed(index) ? 0.f : 1.f);
+				own.note(m, Mix::soloId(c));
+			m->paramQuantities[Mix::soloId(index)]->setValue(m->soloed(index) ? 0.f : 1.f);
 		}
 		else if (m && left && !channel && Hand::in(G_MIX_OPEN, e.mods)) {
 			press = OPEN;
@@ -481,9 +538,13 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 	own mute off, the levels where they stand, one undo. */
 	void openAll(Mix* m) {
 		GestureChanges g;
-		for (int p = Mix::MUTE_PARAM; p < Mix::SOLO_PARAM + ROWS; p++) {
-			g.note(m, p);
-			m->paramQuantities[p]->setValue(0.f);
+		for (int c = 0; c <= ROWS; c++) {
+			const int ps[2] = {Mix::muteId(c), c < ROWS ? Mix::soloId(c) : -1};
+			for (int p : ps)
+				if (p >= 0) {
+					g.note(m, p);
+					m->paramQuantities[p]->setValue(0.f);
+				}
 		}
 		g.push("clear mutes and solos");
 	}
@@ -498,7 +559,7 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 			return;
 		scanned = true;
 		for (int c = 0; c < ROWS; c++)
-			m->paramQuantities[Mix::SOLO_PARAM + c]->setValue(c == row ? 1.f : 0.f);
+			m->paramQuantities[Mix::soloId(c)]->setValue(c == row ? 1.f : 0.f);
 		wake();
 	}
 	void onDragStart(const DragStartEvent& e) override {
@@ -514,7 +575,7 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 			scaling = ownStroke = true;
 			scaleN = clamp(relaxed(m->srcNNow), 0, ROWS);
 			for (int c = 0; c < scaleN; c++)
-				own.note(m, Mix::LEVEL_PARAM + c);
+				own.note(m, Mix::levelId(c));
 		}
 		VerticalDragParam::onDragStart(e);
 		if (!scaling && e.button == GLFW_MOUSE_BUTTON_LEFT)
@@ -569,7 +630,7 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 		bool atEnd = true;
 		for (int c = 0; c < scaleN; c++) {
 			const float v = clamp(std::round((m->level(c) - took * u) / u) * u, 0.f, 1.f);
-			m->paramQuantities[Mix::LEVEL_PARAM + c]->setValue(v);
+			m->paramQuantities[Mix::levelId(c)]->setValue(v);
 			atEnd = atEnd && v == end;
 		}
 		if (atEnd)
@@ -584,14 +645,22 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 		MixRow* from = dynamic_cast<MixRow*>(e.origin);
 		if (!live() || index >= ROWS || !from || from->index == ROWS)
 			return;
-		if (from->press == MUTE && paintOver(e.origin, module, Mix::MUTE_PARAM + index))
+		if (from->press == MUTE && paintOver(e.origin, module, Mix::muteId(index)))
 			wake();
 		if (from->press == SOLO)
 			from->scanTo(index);
 	}
+	/** A mute, a solo or the clearing: the second of two quick shift or
+	command clicks flips the switch back, and the level stays where it
+	stands rather than resetting to all of it. */
+	bool switchPress() override { return press != STROKE; }
 	void onDoubleClick(const DoubleClickEvent& e) override {
 		if (!live())
 			return;
+		if (switchPress()) {
+			GatherRow::onDoubleClick(e);
+			return;
+		}
 		if (scaling && Hand::among(G_MIX_RESET_ALL)) {
 			resetAll();
 			e.consume(this);
@@ -615,10 +684,10 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 			return;
 		resetting = spent = true; // no tremor scales the reset away
 		for (int c = 0; c < scaleN; c++) {
-			own.note(m, Mix::MUTE_PARAM + c);
-			engine::ParamQuantity* pq = m->paramQuantities[Mix::LEVEL_PARAM + c];
+			own.note(m, Mix::muteId(c));
+			engine::ParamQuantity* pq = m->paramQuantities[Mix::levelId(c)];
 			pq->setValue(pq->getDefaultValue());
-			m->paramQuantities[Mix::MUTE_PARAM + c]->setValue(0.f);
+			m->paramQuantities[Mix::muteId(c)]->setValue(0.f);
 		}
 		wake();
 	}
@@ -648,13 +717,17 @@ struct MixRow : GatherRow<Mix, VerticalDragParam> {
 	}
 	/** A stroke on a level holds the cursor still on its row, which keeps
 	the pointer till it ends (`GatherRow`). */
-	void onDragActive(bool active) override { stroking = active; }
+	void onDragActive(bool active) override {
+		stroking = active;
+		if (Mix* m = gatherer())
+			m->handOn.store(active, std::memory_order_relaxed);
+	}
 };
 
 struct MixWidget : GatherWidget<Mix, MixScreen> {
 	MixWidget(Mix* module) : GatherWidget(module, "MIX") {
-		// The sum's row is the last, its level the param after the rows'.
-		addRows<MixRow>(ROWS + 1, Mix::LEVEL_PARAM);
+		// The sum's row is the last.
+		addRows<MixRow>(ROWS + 1, Mix::levelId);
 		close(Mix::MIX_OUTPUT);
 	}
 };

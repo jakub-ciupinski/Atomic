@@ -5,6 +5,8 @@
 #include "Signal.hpp"
 #include <cstdint>
 
+struct Stack;
+
 /** The probes: what a module has to show the headless tests that its screens
 read and its jacks do not carry. A module with something to show derives from
 Probe beside its Member base and answers the questions it can; a test reaches it
@@ -37,6 +39,9 @@ struct Probe {
 	/** An Atn's meter as its screen reads it, for the tests: what lane `lane`
 	reads and where the bar stands; false while it has nothing to meter. */
 	virtual bool meterOut(float& level, float& anchor, int lane = 0) { return false; }
+	/** Whether an Atn offers its UNI variant where it stands, one or
+	nought, minus one for a module with no variant of the kind. */
+	virtual int uniOffered() { return -1; }
 	/** How many lanes an Atn's meter is divided into, a channel each of
 	what its jack carries; nought for a module with no meter. */
 	virtual int meterLanes() { return 0; }
@@ -81,6 +86,9 @@ struct Probe {
 	one as a playhead strikes the ring lit, fading to nought; minus one
 	from anything that is not a Trg. */
 	virtual float flashOut(int ring) { return -1.f; }
+	/** Whether that bloom is a fire's, a trigger fired on the ring, which
+	blooms toward white, rather than a cable lighting it afresh. */
+	virtual bool firedOut(int ring) { return false; }
 	/** The playheads a Trg's ring `ring` draws, as its screen reads them,
 	for the tests: their colours, and whether each one's line and halo stand
 	there; minus one from anything that is not a Trg. */
@@ -110,6 +118,9 @@ struct Probe {
 	the cycle dark, the whole cycle armed or spent, minus one in any other
 	mode or from anything that is not a Seq. */
 	virtual int onceOut() { return -1; }
+	/** A gatherer's list of the cables in IN, for a test to write as the UI
+	would (`publishStack`); null from anything else. */
+	virtual Stack* stackOut() { return nullptr; }
 };
 
 /** The probe a module answers, or one that answers every question with its
