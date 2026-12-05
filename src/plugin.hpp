@@ -396,7 +396,7 @@ extern Model* modelNudge;
 extern Model* modelHarness;
 #endif
 
-/** The swap menu's modules (Bracket.hpp's SwapMenu): with Alt or Cmd held on a
+/** The swap menu's modules (Bracket.hpp's SwapMenu): with Cmd held on a
 module's title, these are what it can be replaced by, or have set in before or
 after it, so a rig is built without the browser. Only the bonded modules, the
 rig's own: never the Nudge or the Harness. One list, in

@@ -162,8 +162,8 @@ struct Hand {
 		}
 		return m == chord(g);
 	}
-	/** The chord of a key's gesture with shift let through, as Alt+D
-	duplicates with shift held or not. */
+	/** The chord of a key's gesture with shift let through, as Cmd+D on the
+	bracket duplicates with shift held or not, shift adding the cables. */
 	static bool loose(const Gesture& g, int mods) {
 		return ((mods & RACK_MOD_MASK) & ~GLFW_MOD_SHIFT) == (chord(g) & ~GLFW_MOD_SHIFT);
 	}

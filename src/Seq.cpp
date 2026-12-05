@@ -1250,6 +1250,7 @@ wake every sample. Plain fields, the engine's. */
 			}
 	}
 	int lane = -1;                 // my lane on every member of it
+	bool routable = false;         // a member of it takes a route, an Atn or a Qnt (`routeAll`)
 	Sealed winOut;
 	// The member under the playhead as the last wake left it, `stoodWork`
 	// published, for the sim's probe alone (`stoodOut`): the nodes to my
@@ -1319,6 +1320,9 @@ wake every sample. Plain fields, the engine's. */
 		// are not claimed, so they wear no lane and no colour of mine.
 		Cartridge::blockFrom(at(S_BLOCK), MAX_SEQ_STEPS, chain);
 		chainSerial++;
+		routable = false;
+		for (Cartridge* c : chain)
+			routable = routable || (c->traits & (tree::T_ATN | tree::T_QNT));
 		rankColor(at(S_READER), at(S_CLOCK));
 		color = colorRank % MAX_COLORS;
 		lane = -1;
@@ -3255,13 +3259,22 @@ wake every sample. Plain fields, the engine's. */
 		// walk arriving and given an EOC on step one.
 		w.start = drive == DRIVE_TIME && w.starts != lastStarts;
 		lastStarts = w.starts;
-		// EOC is the cycle coming round, the walk crossing a multiple of its
-		// length, not the place being step one: an early pulse at x4 that
-		// skips over step one still comes round. The walk's places only go
-		// on, so a reset, which arms on nought, never comes round. Where the
-		// step is a hand's or a phase's, step one is the round.
+		// EOC is the cycle coming round, the walk crossing the cycle's first
+		// place, not the place being step one: an early pulse at x4 that
+		// skips over it still comes round. The walk's places only go on, so a
+		// reset, which arms on nought, never comes round. Reverse reads the
+		// places 1, n, n-1 ... 2, a reset on step one, and its cycle is the
+		// sweep from the last step down to step one, so it turns over at the
+		// place after each whole cycle, step one wrapping to the last: a
+		// reset there gives no EOC and the first is that wrap, a step on.
+		// Where the step is a hand's, step one is the round; a phase's, or
+		// the first wake's, the cycle's first step.
+		const int64_t first = dir == DIR_REVERSE && cycle > 1 ? 1 : 0;
 		const bool walking = drive == DRIVE_TIME && woke && !w.halt && !p.held && !w.turning;
-		auto round = [&](int64_t k) { return k >= 0 ? k / cycle : -((-k + cycle - 1) / cycle); };
+		auto round = [&](int64_t k) {
+			k -= first;
+			return k >= 0 ? k / cycle : -((-k + cycle - 1) / cycle);
+		};
 		// A landing made again inside its window, the block reshaped or a
 		// rate bound to its pulse, comes round or not from where the pulse
 		// landed from, read in the new block, not from where the old
@@ -3269,13 +3282,14 @@ wake every sample. Plain fields, the engine's. */
 		// pulse makes a round of the landing and gives no EOC. One the old
 		// landing already sent stays the one (below).
 		const int64_t roundFrom = p.aimed && w.open ? prePlace : walkPlace;
-		w.roundCame = walking ? round(p.walkedTo) > round(roundFrom) : pos == 0;
+		const int firstStep = drive == DRIVE_TIME && !w.halt && !p.held ? stepAt(first, count, dir) : 0;
+		w.roundCame = walking ? round(p.walkedTo) > round(roundFrom) : pos == firstStep;
 		// A start on step one is the beginning of a cycle too, a start, a
 		// reset, a Sync, a Seq born on a running driver, and gives EOC like a
 		// wrap (without it, a Seq clocked by another's EOC and reset by
 		// the same cable runs a bar late, the first bar's EOC never sent). A
 		// step let go elsewhere is a start but begins no cycle.
-		w.startOne = w.start && (walking ? p.walkedTo == round(p.walkedTo) * cycle : pos == 0);
+		w.startOne = w.start && (walking ? p.walkedTo == round(p.walkedTo) * cycle + first : pos == firstStep);
 	}
 
 	/** Whether the step landed, by what drives it, and the writer's serials
@@ -3530,7 +3544,7 @@ wake every sample. Plain fields, the engine's. */
 		fineWas = w;
 		wakeParams(fineParams);
 	}
-	bool fineAgain(ThisWake& w, const ProcessArgs& args) {
+	bool fineAgain(const ProcessArgs& args) {
 		if (!fineWake || !fineReady || relaxed(holding) || lateAt >= 0)
 			return false;
 		float p[6];
@@ -3542,7 +3556,9 @@ wake every sample. Plain fields, the engine's. */
 		if (seen.step != fineWas.place || seen.armed != fineWas.armed || seen.began != fineWas.began ||
 		    seen.starts != fineWas.starts || seen.aims != fineWas.aims)
 			return false;
-		w = fineWas;
+		// The whole wake's, worked on in place: what a fine wake changes in
+		// it, it writes every time.
+		ThisWake& w = fineWas;
 		w.wAlong = w.wOwnAlong = seen.along;
 		w.liveAlong = seen.liveAlong;
 		// As `place` turns it, the turn nought: the place is the walk's own.
@@ -3564,14 +3580,16 @@ wake every sample. Plain fields, the engine's. */
 		return true;
 	}
 
+	ThisWake wholeWas; // a whole wake's, kept where it is worked on
 	void evaluate(const ProcessArgs& args) override {
-		ThisWake w;
-		if (!fineAgain(w, args)) {
-			w = census(args);
-			haltAndTurn(w, args);
-			place(w);
-			keepForFine(w);
+		const bool fine = fineAgain(args);
+		if (!fine) {
+			wholeWas = census(args);
+			haltAndTurn(wholeWas, args);
+			place(wholeWas);
+			keepForFine(wholeWas);
 		}
+		ThisWake& w = fine ? fineWas : wholeWas;
 		decideLate(w, args);
 		const Sound& snd = soundStep(w, args);
 		const bool gates = w.gates, overCV = w.overCV, phased = w.phased, fires = w.fires;
@@ -3610,7 +3628,10 @@ wake every sample. Plain fields, the engine's. */
 		}
 		// When the writer next moves by itself, and whether a reader plays
 		// its ramp every sample: what the Seq wakes for (`everySample`).
-		nextDue = drive == DRIVE_TIME ? wr.nextEvent(args.frame) : -1;
+		// A fine wake moved nothing the writer is worked out from.
+		if (fine && tree::checkQuiet && !wr.stillAsAsked() && tree::quietBroken++ < 5)
+			fprintf(stderr, "checkQuiet: a fine wake moved the writer of %s\n", nodeName().c_str());
+		nextDue = drive != DRIVE_TIME ? -1 : fine ? wr.nextEventStill(args.frame) : wr.nextEvent(args.frame);
 		rampsFine = drive == DRIVE_TIME && fineWork && (wr.ramping(args.frame) || (silentWork && wr.liveRamping(args.frame)));
 		headCount = count;
 		// A reset armed: the cells name the step still playing, the arm mark
@@ -3643,9 +3664,12 @@ wake every sample. Plain fields, the engine's. */
 		switch (pulseJack()) {
 			case PULSE_STEP: return true;
 			case PULSE_TIE: return w.start || moved;
-			default: return (w.roundCame && !w.start) || w.startOne;
+			default: return cycleBegins(w);
 		}
 	}
+	/** Whether this landing begins a cycle, EOC's moment: the walk coming
+	round, or a start on the cycle's first place (`roundOf`). */
+	static bool cycleBegins(const ThisWake& w) { return (w.roundCame && !w.start) || w.startOne; }
 
 	/** Randomize rolls the knobs, not the transport: the mode stays, HALT
 	stopping a Seq over a block, and so do the slew, BLEP and Oversampling,

@@ -12,11 +12,6 @@ over a module's title, with its overlay. Included by Bracket.hpp. */
 
 namespace rig {
 
-/** The swap menu's own gesture beside the delete (`G_SWAP_DELETE`, Bracket.hpp,
-whose title says it): Alt+D, the menu's key with D, duplicates what the head
-copies. */
-inline const Gesture G_SWAP_DUP = declare(On::Key, Mod::Alt, Rank::Known, "Alt+D: duplicate");
-
 /** A width and a position on the rack, in grid units counted: they are whole
 numbers of them, and are compared as such. */
 inline int gridUnits(float px) {
@@ -311,7 +306,7 @@ inline void duplicateInto(ModuleWidget* mw, ModuleWidget* src, bool after, bool 
 	json_decref(state);
 }
 
-/** The swap menu: with Alt or Cmd held and the pointer on a module's title,
+/** The swap menu: with Cmd held and the pointer on a module's title,
 the band between the bracket and the screen, a small dark menu of the cycle's
 modules drops from under that title, and the pointer's third of the module
 says what a click on one does. The middle third replaces the module; the left
@@ -554,21 +549,11 @@ command-drag that strays up over one would otherwise land on its head. */
 
 	/** A key with the pointer on the menu is the module's: Rack's own keys,
 	Cmd+D among them, work over the title as though the menu were not there,
-	since it opens the moment the key that also begins them is held. And
-	Alt+D, the menu's key with D, is its DUPLICATE: whatever the head copies
-	where the menu stands, the module itself on a swap. */
+	since it opens the moment the key that also begins them is held. */
 	void onHoverKey(const HoverKeyEvent& e) override {
 		ModuleWidget* mw = open() ? target() : nullptr;
 		if (!mw)
 			return;
-		if (e.action == GLFW_PRESS && e.keyName == "d" && Hand::loose(G_SWAP_DUP, e.mods)) {
-			e.consume(this);
-			ModuleWidget* src = seamSource();
-			const bool after = side >= 0, onSwap = side == 0;
-			close();
-			duplicateInto(mw, src, after, onSwap);
-			return;
-		}
 		HoverKeyEvent at = e;
 		at.pos = e.pos.plus(box.pos).minus(mw->box.pos);
 		mw->onHoverKey(at);
@@ -857,12 +842,11 @@ inline bool deleteRigAt(ModuleWidget* mw, const event::HoverKey& e) {
 }
 
 /** Duplicate with the pointer on the bracket, Rack's own keys for it (Cmd+D, and
-Cmd+Shift+D with the cables) or Alt+D, the swap menu's key with D, copies the
-whole rig, as Delete there takes it: the bracket is the rig's. The copy is placed
+Cmd+Shift+D with the cables), copies the whole rig, as Delete there takes it: the bracket is the rig's. The copy is placed
 as Rack places a duplicated selection; a part of a rig is still copied by
 selecting it. True if it took the key. */
 inline bool duplicateRigAt(ModuleWidget* mw, const event::HoverKey& e) {
-	if (e.keyName != "d" || e.action != GLFW_PRESS || e.pos.y >= RACK_GRID_WIDTH || !Hand::in(G_BRACKET_DUP, e.mods))
+	if (e.keyName != "d" || e.action != GLFW_PRESS || e.pos.y >= RACK_GRID_WIDTH || !Hand::loose(G_BRACKET_DUP, e.mods))
 		return false;
 	if (!selectRunOf(mw))
 		return false;

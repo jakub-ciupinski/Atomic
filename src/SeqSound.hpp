@@ -29,8 +29,15 @@ header to include anywhere else. */
 			n = in.voices();
 		else if (!sig.present && own)
 			n = m->cv.voices();
-		if (n < 2)
-			return;
+		if (n >= 2)
+			soundMore(m, sub, sig, routing, own, n, color, snd, light);
+	}
+	/** The voices past the first, `n` of them in all, sounded. Apart from
+	the count, and never inlined into it: most steps have one voice, and a
+	Seq playing a block of CRVs asks every sample, so the question is not to
+	pay for the loop's frame. */
+	__attribute__((noinline)) void soundMore(Cartridge* m, int sub, const Signal& sig, bool routing, bool own, int n, int color,
+	                                         Sound& snd, bool light) {
 		QuantFace* qf = light ? m->quantFace() : nullptr; // a fade's last step lights nothing
 		snd.voices = n;
 		for (int c = 1; c < n; c++) {
@@ -128,7 +135,7 @@ header to include anywhere else. */
 		const bool trig = snd.type == Sound::TRIG;
 		const bool held = (w.fires || trig) && !chain[0]->pulsesSteps();
 		if (w.fires)
-			chosenMember->struck(lane, sub, args.frame + fireFrames(args, w.reaimed), w.began, w.reaimed, held);
+			chosenMember->struck(lane, sub, args.frame + fireFrames(args, w.reaimed), w.began, w.reaimed, held, cycleBegins(w));
 		// And a preview coming onto it, which fires a step's trigger once as
 		// it comes onto the member and not again while the hand stays.
 		if (byHand && previewedWas != chosenMember)
@@ -192,6 +199,8 @@ header to include anywhere else. */
 	next the weight, so each Atn's own jack carries its share as OUT weighs
 	them. */
 	void routeAll(bool routes, Cartridge* stood, Cartridge* fadeNext, float fadeA) {
+		if (!routes && !routable)
+			return; // nothing routed, and no member takes a route (`route`)
 		float rv[PORT_MAX_CHANNELS], rvNext[PORT_MAX_CHANNELS];
 		const int rn = routes ? std::min(in.voices(), PORT_MAX_CHANNELS) : 1;
 		for (int c = 0; c < rn; c++) {

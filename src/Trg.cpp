@@ -617,7 +617,7 @@ struct Trg final : Cartridge, Probe {
 	"at this step". Walked across, a POLY Seq standing on
 	the whole Trg, a ring is a voice rather than a step, so there its jack
 	fires only lit, as that ring's channel of the Seq's jack does. */
-	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) override {
+	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held, bool cycles) override {
 		written(); // a write into me, said here too though `read` says so first
 		const int at = sub < 0 ? (1 << TRG_RINGS) - 1 : 1 << clamp(sub, 0, TRG_RINGS - 1);
 		// Held as gates, the playhead passes over a lit ring and nothing
@@ -626,35 +626,40 @@ struct Trg final : Cartridge, Probe {
 		const int lit = maskWork & at;
 		bloom(held ? 0 : lit, true);
 		fireRings(lane, sub < 0 ? lit : at, until, began, again);
-		if (sub < 0 || passes(lane, sub, began))
-			Cartridge::struck(lane, sub, until, began, again, held);
+		if (sub < 0 || passes(lane, sub, began, cycles))
+			Cartridge::struck(lane, sub, until, began, again, held, cycles);
 	}
 	/** Whether lane `lane`'s step of serial `began`, on ring `sub`, begins
 	a pass over this TRG walked ring by ring: it arrives from a step outside
-	(its step before was not here), or the walk comes round to step one, my
-	first ring when I lead the block, without having stood outside me since
-	it last stood there. So a TRG the walk never leaves fires once a cycle,
-	where the SEQ's EOC does, in every direction (reverse's cycle begins on
-	step one, a pendulum's turns there, its far bounce no new pass), and a
-	TRG of one ring every step; a jump to step one is a start there. A TRG
+	(its step before was not here), or the walk's cycle begins on me
+	(`cycles`, the SEQ's EOC on this landing) without its having stood
+	outside me since its cycle last began. So a TRG the walk never leaves
+	fires once a cycle, on the very landing the SEQ's EOC fires, in every
+	direction (reverse's cycle turning over as step one wraps to the last,
+	a pendulum's as it comes back to step one, its far bounce no new pass),
+	and a TRG of one ring every step. The walk's first landing on me is an
+	arrival unless it is a start on my first ring while I lead the block
+	that begins no cycle, reverse's reset on step one: that fires at the
+	wrap a step on, with EOC, and not twice. A jump to step one is a start
+	there. A TRG
 	the walk does leave fires as it arrives, and once a cycle all the same:
 	the leading TRG's turn under a pendulum after the walk came back into
 	it is no second pass. A step re-aimed keeps its serial and so its
 	answer, `Strikes` firing it once. */
 	uint32_t hereBegan[MAX_LANES] = {};
 	uint8_t hereSeen = 0;
-	uint8_t hereLeft = 0; // a bit a lane: stood outside me since it last stood on step one
-	bool passes(int lane, int sub, uint32_t began) {
+	uint8_t hereLeft = 0; // a bit a lane: stood outside me since its cycle last began on me
+	bool passes(int lane, int sub, uint32_t began, bool cycles) {
 		const int l = clamp(lane, 0, MAX_LANES - 1);
 		const uint8_t bit = (uint8_t)(1u << l);
 		const bool seen = hereSeen & bit;
 		const bool fresh = !seen || hereBegan[l] != began; // a step begun, not one re-aimed
-		const bool came = !seen || (hereBegan[l] != began - 1 && hereBegan[l] != began);
 		const bool one = leadWork && sub == 0;
-		const bool round = one && fresh && !(hereLeft & bit);
+		const bool came = seen ? hereBegan[l] != began - 1 && hereBegan[l] != began : !one || cycles;
+		const bool round = cycles && fresh && !(hereLeft & bit);
 		hereBegan[l] = began;
 		hereSeen |= bit;
-		if (one)
+		if (cycles)
 			hereLeft &= (uint8_t)~bit;
 		else if (came && seen)
 			hereLeft |= bit;

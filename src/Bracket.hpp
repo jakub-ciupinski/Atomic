@@ -944,11 +944,11 @@ duplicate keys copy it, shift adding its cables. Shift held with the menu's key,
 a click on the head deletes the module (`SwapMenu`, Swap.hpp): said beside the
 key on the title, and alone on the menu's head once it is open. */
 inline const Gesture G_BRACKET_SWAP =
-    declare(On::Key, Mod::CommandOrAlt, Rank::Invented, "Hold " RACK_MOD_CTRL_NAME " or Alt: Atomic menu");
+    declare(On::Key, Mod::Command, Rank::Invented, "Hold " RACK_MOD_CTRL_NAME ": Atomic menu");
 inline const Gesture G_SWAP_DELETE =
     declare(On::Click, Mod::Shift, Rank::Invented, RACK_MOD_SHIFT_NAME "+" RACK_MOD_CTRL_NAME "-click: delete module");
 inline const Gesture G_BRACKET_DELETE = declare(On::Key, Mod::None, Rank::Known, "Delete: remove rig");
-inline const Gesture G_BRACKET_DUP = declare(On::Key, Mod::CommandOrAlt, Rank::Known, RACK_MOD_CTRL_NAME "-D or Alt-D: duplicate rig");
+inline const Gesture G_BRACKET_DUP = declare(On::Key, Mod::Command, Rank::Known, RACK_MOD_CTRL_NAME "-D: duplicate rig");
 inline const Gesture G_BRACKET_CABLES = declare(On::Key, Mod::Shift, Rank::Rare, RACK_MOD_SHIFT_NAME " too: with its cables");
 struct SwapMenu;
 inline SwapMenu* swapMenu(); // Swap.hpp

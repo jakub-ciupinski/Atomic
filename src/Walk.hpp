@@ -15,10 +15,13 @@ reset is step one and the next is the last; and the pendulum one cycle of
 there and back, each end once and never doubled, twice the steps less two.
 Because it is only a reading, everything else keeps working without knowing of
 it: a reset, a jump, a Sync, the grid. EOC is a pulse as the walk comes round,
-its place crossing a whole cycle, so once a cycle in every direction, once a
-there-and-back on a pendulum, an early pulse that skips over step one included;
-and on a start on step one as well, a birth, RUN, a reset or a Sync, since that
-too begins a cycle (`Seq`'s walk says what goes wrong without it). */
+its place crossing its cycle's first place, so once a cycle in every
+direction, once a there-and-back on a pendulum, an early pulse that skips over
+it included; and on a start there as well, a birth, RUN, a reset or a Sync,
+since that too begins a cycle (`Seq`'s walk says what goes wrong without it).
+Reverse's cycle is the sweep from the last step down to step one, so it turns
+over as step one wraps to the last, a place after the whole cycle, and its
+reset on step one begins none. */
 // In the order a click goes round them, forward, pendulum and reverse.
 enum Dir { DIR_FORWARD, DIR_PENDULUM, DIR_REVERSE, DIRS, DIR_BOUNCE = DIRS };
 /** DIR_BOUNCE is no setting of the cell's: it is the pendulum over a block of

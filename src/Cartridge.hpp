@@ -312,7 +312,7 @@ struct Cartridge : Member, MemberFace {
 		trigHigh |= bit;
 		writeStepJack();
 	}
-	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) override {
+	void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held, bool cycles) override {
 		if (stepOut() == STEP_OUT || !stepStrikes.take(lane, 1, began, again))
 			return;
 		fireStep(lane, until);

@@ -765,7 +765,7 @@ struct Writer : Walk {
 		// Asked every wake and moving only with the ramp: the frame found is
 		// the answer for every frame from where it was asked up to it, while
 		// nothing the ramp is worked out from has changed.
-		CrossMemo now = {armed, frozen, num, den, owed, pulseFrame, anchorFrame, sub, whole, stop, period, anchorProgress, frozenProgress};
+		const CrossMemo now = memoNow();
 		if (crossKnown && now == crossState && frame >= crossFrom && (crossAt < 0 || frame < crossAt))
 			return crossAt;
 		crossKnown = true;
@@ -786,6 +786,19 @@ struct Writer : Walk {
 			       anchorProgress == o.anchorProgress && frozenProgress == o.frozenProgress;
 		}
 	};
+	CrossMemo memoNow() const {
+		return {armed, frozen, num, den, owed, pulseFrame, anchorFrame, sub, whole, stop, period, anchorProgress, frozenProgress};
+	}
+	/** `nextEvent` where the caller knows nothing the ramp is worked out
+	from has moved since it last asked (a Seq's fine wake, `Seq::fineAgain`):
+	the frame alone decides whether the answer kept still holds. */
+	int64_t nextEventStill(int64_t frame) const {
+		if (crossKnown && frame >= crossFrom && (crossAt < 0 || frame < crossAt))
+			return crossAt;
+		return nextEvent(frame);
+	}
+	/** Whether that claim holds, for the quiet check. */
+	bool stillAsAsked() const { return crossKnown && memoNow() == crossState; }
 	mutable bool crossKnown = false;
 	mutable CrossMemo crossState = {};
 	mutable int64_t crossFrom = 0, crossAt = -1;

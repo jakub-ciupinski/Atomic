@@ -917,8 +917,9 @@ struct MemberFace {
 	begun, so a ring already fired for that serial in this lane is not fired
 	twice, as the reader's own jack does not (one pulse, one decision).
 	`held` says the block holds its lit steps as gates (`pulsesSteps`), so
-	nothing fires on the landing and a Trg's ring does not bloom. */
-	virtual void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held) {}
+	nothing fires on the landing and a Trg's ring does not bloom. `cycles`
+	says the landing begins the reader's cycle, where its EOC fires. */
+	virtual void struck(int lane, int sub, int64_t until, uint32_t began, bool again, bool held, bool cycles) {}
 	/** At evaluate, after `read`: a preview has just come onto me in this
 	lane, which fires a step's TRG once as a landing does, its trigger ending
 	on frame `until` (`Cartridge::writeStepJack`). */
