@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.9
+
+A quiet release: a lighter SEQ and two small changes. Patches saved with 2.0.7 or 2.0.8 load and play as they did, with the exceptions under Changed.
+
+### Changed
+
+**EOC in reverse.** A SEQ walking backwards now fires its EOC when it wraps from step one round to the last step, and no longer when it arrives on step one. If a patch used the old start-of-cycle pulse to trigger something in reverse, that pulse has moved to the wrap.
+
+**The swap menu opens on Cmd alone** (Ctrl on Windows and Linux). Alt is left to Rack, whose Alt-click pans the rack, and Cmd-D duplicates as it does in Rack.
+
+### Faster
+
+The SEQ's walk skips work it can prove has no effect, and a step with one voice no longer pays for the code that sounds several. A rig of SEQs costs about what it did in 2.0.7, with 2.0.8's features. The sound is identical.
+
 ## 2.0.8
 
 Mostly ideas from the forum thread and the YouTube comments: steps that jump and fire, the SEQ's pulse jack by choice, a bigger MIX, a POLY you can plug into and pull from row by row, a unipolar ATN, and a long list of fixes. Patches saved with 2.0.7 load and play as they did.

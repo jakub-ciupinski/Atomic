@@ -156,15 +156,24 @@ inline std::vector<Stage> chainOf(const std::string& model) {
 }
 /** The steps a module's saved JSON owes: those from the layout it names
 (none named is 0) on, taken only from a save, which holds every param its
-layout had; a description holding only the params it sets owes none. */
+layout had and none it had not. Ids are only appended, so a save of a layout
+holds no more params than the first step from it reads: a JSON holding more,
+a description naming every param of today's module with no layout beside
+them, is no save of the layout it names and owes none, as a description
+holding only the params it sets owes none. */
 inline std::vector<Stage> owed(const std::string& model, json_t* moduleJ) {
 	json_t* lJ = json_object_get(moduleJ, "layout");
 	const int layout = json_is_integer(lJ) ? (int)json_integer_value(lJ) : 0;
 	const int saved = savedParams(json_object_get(moduleJ, "params"));
 	std::vector<Stage> out;
-	for (const Stage& s : chainOf(model))
-		if (s.from >= layout && saved >= s.params)
+	for (const Stage& s : chainOf(model)) {
+		if (s.from < layout)
+			continue;
+		if (out.empty() && saved > s.params)
+			break;
+		if (saved >= s.params)
 			out.push_back(s);
+	}
 	return out;
 }
 /** `moduleJ` taken through the steps it owes, its `"layout"` today's in the
