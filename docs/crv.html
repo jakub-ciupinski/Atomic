@@ -1,0 +1,95 @@
+title: CRV, a curve: Atomic for VCV Rack
+kind: CRV
+name: Curve
+line: A curve you draw. Alone it shapes a voltage; stepped by a SEQ, CRVs make LFOs and envelopes.
+---
+<section id="alone"><h2>Alone</h2>
+<p>A waveshaper, or a response curve for a control voltage, drawn on its screen. The screen is the graph of what it does: IN runs across it, -10 V at the left edge and +10 V at the right, and OUT is the curve's height where IN lands, +10 V at the top and -10 V at the bottom.</p>
+[[detail crv-alone | The CRV panel, a new one, alone: a straight line from the top left corner of its screen to the bottom right
+L 0.8 14.5 | Start | the first point: drag the left third up or down
+L 3.6 30.0 | Curve | its colour shows what plays it (see <a href="bonding.html#colour">colours</a>)
+L 7.6 49.3 | Shape | drag the middle third to bend the curve
+R 14.4 84.0 | End | the last point: drag the right third up or down
+R 7.6 92.3 | SHAPE | the shape by voltage
+R 7.6 105.4 | IN | the place along the curve
+R 7.6 117.9 | OUT | the curve's height there
+]]
+</section>
+
+<section id="shape"><h2>The shape</h2>
+<p>Drag the middle third down and the curve sags below the straight line between its points; drag it up and it bulges above it. On a rising curve, that is an exponential and a logarithmic response. Double-click the middle third and the curve becomes a spline, alone a smooth S, which is half a <a href="#stepped">sine</a>; double-click again for the bend.</p>
+[[faces
+crv-exp | A CRV rising from -10 V to +10 V, bent down | <b>Bent down.</b>
+crv-log | A CRV rising from -10 V to +10 V, bent up | <b>Bent up.</b>
+crv-spline | A CRV rising from -10 V to +10 V as a spline, an S | <b>A spline.</b>
+]]
+<p>A voltage at SHAPE, -10 V to +10 V, replaces the shape set on the screen, so an LFO or an envelope can move the curve while it plays.</p>
+</section>
+
+<section id="range"><h2>Range</h2>
+<p>The curve spans -10 V to +10 V, and IN reads the same span, so audio at ±5 V reaches only the middle half of the curve, and a 0 to 10 V ramp only its second half. An <a href="atn.html">ATN</a> bonded to the CRV's left <a href="atn.html#range">sets the range</a> it works in, by its gain and offset. The points then move within that range, and IN reads its bottom as the start and its top as the end.</p>
+<p>For example, an ATN at x0.50 fits the whole curve to audio at ±5 V, at IN and at OUT alike.</p>
+[[pic crv-range | An ATN at gain 0.50 and offset 0, and a CRV bent down, rising from -5 V to +5 V | x0.50: the curve from -5 V to +5 V.]]
+</section>
+
+<section id="stepped"><h2>An LFO</h2>
+<p>To the left of a <a href="seq.html">SEQ</a>, a CRV is one step, and through that step the SEQ's OUT runs along the curve from its start to its end. A step lasts one <a href="clk.html#ticks">tick</a> of the CLK, so one CRV and a SEQ are already an LFO.</p>
+<p>The wave is the SEQ's <a href="seq.html#step">direction</a>. Stepped forward, a straight CRV is a saw, running down each step and jumping back; in pendulum it runs down on one step and back up on the next, a triangle; and a spline in pendulum is a sine.</p>
+[[pic crv-lfo | A CLK, a CRV as a spline falling from +10 V to -10 V, and a SEQ stepping it in pendulum | A spline in pendulum: a sine.]]
+<p>The SEQ's <a href="seq.html#rate">rate</a> and the CLK's tempo set its speed, and with the CLK in Hz it is an <a href="clk.html#audio">oscillator</a>.</p>
+</section>
+
+<section id="block"><h2>A block of CRVs</h2>
+<p>For a shape one curve cannot draw, bond several CRVs side by side, which makes them a <a href="bonding.html#block">block</a>. Together they draw one curve, each CRV a segment of it, and a SEQ steps through them in turn, so its cycle lasts as many ticks as there are CRVs.</p>
+<p>Each CRV starts where you set it, so between segments the curve can jump, and in an LFO a jump is a click. Double-click a CRV's end to join it to the next CRV's start, or its start to join it to the end before. The point you click stays where it is and the other comes to it, and a double-click on the joined point splits it again. Join the first CRV's start to the last one's end and the block is a loop.</p>
+[[faces
+crv-apart | Four CRVs side by side, starting at -10, +10, -10 and +10 V and each ending at 0 V, with a dashed line under each start | <b>Apart.</b> Each dashed line is a jump.
+crv-joined | The same four CRVs with every point joined round the block: a zigzag of two triangles | <b>Joined in a loop.</b>
+]]
+<p>Stepped by a SEQ, a loop is an LFO of whatever shape you drew.</p>
+<p>Under a SEQ, the small arrows either side of IN and OUT give each jack a second job: IN as JUMP sends the playhead to this CRV on a trigger, and OUT as TRG fires as the playhead lands on it, a trigger at the start of each segment (see <a href="seq.html#step-jacks">Steps that jump and fire</a>). A click on the arrows sets every CRV of the block, ⌘-click this one alone.</p>
+<p>The sections below play a block in three more ways: once, as an <a href="#envelope">envelope</a>; with a voltage at a CRV's IN <a href="#in">moving its start</a>, since in a block, or stepped by a SEQ, IN no longer reads a signal to shape; and swept by <a href="#function">one voltage</a> at the SEQ's PHASE.</p>
+</section>
+
+<section id="envelope"><h2>An envelope</h2>
+<p>An envelope is a block drawn as its stages and stepped by a SEQ in <a href="seq.html#envelopes">ONCE</a>, which plays one cycle and holds the last end. An ATN at x0.50 with an offset of +5 V gives it a <a href="#range">range</a> of 0 to 10 V. It is a one-shot, so every stage, the sustain included, lasts a set number of ticks rather than as long as a gate is held.</p>
+[[pic crv-envelope | A TRG standing apart, its OUT cabled into the CLK's RESET, then the CLK, an ATN at gain 0.50 and offset 5 V, four CRVs drawn as an envelope, and a SEQ in ONCE | Attack, decay, sustain and release, a CRV each, fired by a TRG as a <a href="trg.html#button">reset button</a>.]]
+<p>A trigger into the CLK's <a href="clk.html#reset">RESET</a> starts the cycle on the trigger itself, with no wait for the next tick, and a trigger during the cycle starts it again from the first start.</p>
+<p>Each stage in the picture is one CRV, so each lasts one tick, which on a new CLK, at 120 BPM and x4, is 125 ms; the whole envelope lasts half a second. A stage drawn across more CRVs lasts longer, and a slower CLK stretches all of them.</p>
+<p>The CLK's RESET also restarts every SEQ that CLK drives, so in a bigger <a href="bonding.html#rig">rig</a> give the envelope a <a href="clk.html#bonded">CLK of its own</a>.</p>
+</section>
+
+<section id="in"><h2>A point set by a voltage</h2>
+<p>The voltage at a CRV's IN moves its start, and a joined point is one point, so one cable moves one point of a shape, on both sides of the join.</p>
+<p>For example, a cable into the IN of the envelope's decay CRV sets its peak.</p>
+[[pic crv-envelope-peak | A lone CV at +7 V cabled into the IN of the second CRV of the envelope | +7 V into the decay's IN: the peak at 7 V.]]
+</section>
+
+<section id="function"><h2>One voltage across the block</h2>
+<p>To send one control voltage, a slow LFO or a mod wheel, through a curve of many segments, set the SEQ to HALT on step one and patch the voltage into its <a href="seq.html#by-voltage">PHASE</a>. Then 0 to 10 V sweeps the block from the first start to the last end, and the SEQ's OUT gives the curve at that point.</p>
+[[pic crv-function | A lone CV at +6.25 V cabled into the PHASE of a SEQ in HALT, after four joined CRVs | +6.25 V at PHASE: halfway along the third CRV.]]
+</section>
+
+<section id="drawing"><h2>Drawing a block</h2>
+<p>To draw a shape across a block quickly, carry a stroke on the starts, or on the ends, sideways: it sets that point on every CRV it crosses.</p>
+<p>Joined splines make one smooth curve through all their points, where joined bends each curve on their own. A spline's shape is its tension, from -10 V, pulled straight, to +10 V, swinging wide.</p>
+[[faces
+crv-block | Four CRVs as splines, joined in a loop: a sine | <b>Splines.</b>
+crv-bends | The same four CRVs and points as bends | <b>Bends.</b>
+]]
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Start, end, shape | Shift-drag | on whole volts
+Start, end | ⌘-drag | scale the block's starts, or ends, about 0 V
+Start, end | Shift+⌘-drag | set the block's starts, or ends, alike
+Start, end | double-click | join to the neighbouring CRV, or split
+Start, end | ⌘-double-click | join or split every point of the block
+Shape | ⌘-drag | move every shape of the block together
+Shape | Shift+⌘-drag | set every shape of the block alike
+Shape | double-click | spline, or back to a bend
+Shape | ⌘-double-click | make the whole block splines, or bends
+IN or OUT arrows, under a SEQ | ⌘-click | this CRV alone, where a click sets the block
+]]
+</section>

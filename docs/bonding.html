@@ -1,0 +1,141 @@
+title: How rigs work: Atomic for VCV Rack
+kind: How rigs work
+name: Atomic
+line: Atomic modules bond when they touch, and act on each other with no cables.
+up: modules
+---
+<section id="rig"><h2>A rig</h2>
+[[pic story-6 | A rig of ten modules: RIG, CLK, ATN, QNT, five CVs and a SEQ, under one bracket | One rig, one bracket.]]
+<p>Push Atomic modules edge to edge and they bond into a rig. They act on each other with no cables, under one strip along their top, the bracket. A rig ends at a space, at another plugin's module, or at a bypassed module.</p>
+<p>Bonding only adds. Every module keeps its jacks, and a CV a SEQ steps still gives its own voltage at its OUT. A cable never takes a module out of its rig.</p>
+<p>A <a href="rig.html">RIG</a> at the left end saves the rig as a file and opens it again.</p>
+</section>
+
+<section id="direction"><h2>Which way each module acts</h2>
+<p>Each module acts in one direction, so where it stands decides what it acts on.</p>
+[[spans bonding-direction | CLK, QNT, ATN, three CVs, a SEQ and a MIX | Each module acts one way.
+0 > 6 | clocks
+1 > 5 | scale
+2 > 5 | range
+6 > 3 | steps
+7 > 6 | mixes
+3 5 | hold values
+]]
+<p id="left">A <a href="seq.html">SEQ</a>, a <a href="mix.html">MIX</a> and a <a href="poly.html">POLY</a> take what stands to their left: a SEQ steps through it, a MIX sums it, a POLY merges it into one <a href="#words">poly cable</a>.</p>
+<p>A <a href="clk.html">CLK</a>, a <a href="qnt.html">QNT</a> and an <a href="atn.html">ATN</a> set what stands to their right: a CLK clocks its SEQs, a QNT sets the scale of its CVs, an ATN their range.</p>
+<p>A <a href="cv.html">CV</a>, a <a href="crv.html">CRV</a> and a <a href="trg.html">TRG</a> act on nothing. They hold a voltage, a curve or triggers, for the modules around them to use.</p>
+<p>So a sequence is built leftward from its SEQ: the steps to its left, and to their left what sets their clock, scale and range. Put the SEQ on the wrong side and it has nothing to step.</p>
+[[faces
+bonding-way-right | A CLK, three CVs and a SEQ to their right, a playhead on the first CV | <b>The SEQ to the right</b> steps the three CVs.
+bonding-way-wrong | A CLK, a SEQ, and three CVs to the SEQ's right with no playhead | <b>The SEQ to the left</b> steps nothing.
+]]
+</section>
+
+<section id="block"><h2>Blocks</h2>
+<p>Modules of one kind side by side are a block. A SEQ steps through the nearest block to its left, one module a step, up to 255 steps. What the block is decides what the SEQ becomes: CVs make a step sequencer, CRVs an LFO or an envelope, TRGs a drum sequencer, QNTs a chord sequencer, ATNs a switch (see <a href="seq.html#bonded">the SEQ guide</a>).</p>
+<p id="split">Any other module ends a block. Here an ATN splits five CVs into two blocks, and the SEQ steps only the two beside it. Keep a sequence's CVs together, with the CLK, QNT and ATN to their left.</p>
+[[spans bonding-blocks | CLK, QNT, three CVs, an ATN, two CVs and a SEQ, the SEQ on the second of the two CVs to its left | The ATN splits the CVs: the SEQ steps only two.
+8 > 6 | steps
+2 4 | a block of three CVs
+6 7 | a block of two
+]]
+<p>On its way left a SEQ passes over a CLK, a MIX or another SEQ. So two SEQs side by side step the same block, each with its own playhead, rate and direction.</p>
+[[spans bonding-reach | Three CVs, a CLK, two SEQs side by side and a MIX | Two SEQs on one block, and a MIX taking both.
+4 > 0 | steps
+5 > 0 | steps too
+6 > 4 | mixes both SEQs
+]]
+</section>
+
+<section id="reach"><h2>How far each module reaches</h2>
+<p>A CLK and a QNT reach past the first block, up to the next of their own kind. Here one CLK clocks both SEQs, and one QNT sets the scale of both blocks.</p>
+[[spans bonding-scale | A CLK and a QNT in C major, three CVs and a SEQ, then two CVs and a second SEQ, every CV on a note of C major | One CLK and one QNT for two sequences.
+0 > 5 | clocks
+0 > 8 | clocks too
+2 4 | the QNT's scale
+6 7 | the QNT's scale
+]]
+<p>Nothing reaches across a <a href="#remove">GAP</a>.</p>
+<table class="keys"><thead><tr><th>Module</th><th>Reaches</th></tr></thead><tbody>
+<tr><td>CLK</td><td>Every SEQ to its right, up to the next CLK.</td></tr>
+<tr><td>QNT</td><td>Every block of CVs to its right, up to the next QNT. Never CRVs.</td></tr>
+<tr><td>ATN</td><td>The first block of CVs or CRVs to its right, whatever stands between, and later blocks of that kind, up to the next ATN. The other kind keeps its <a href="cv.html#notes">full range</a>.</td></tr>
+<tr><td>ATN, then a QNT</td><td>A QNT before a later block of CVs ends the range, unless the CVs before were on a QNT of the same variant.</td></tr>
+<tr><td>ATN, two jobs</td><td>ATNs setting a range and ATNs <a href="atn.html#arrows">taking their left</a> are two blocks, even side by side.</td></tr>
+<tr><td>SEQ</td><td>The nearest block to its left, passing over a CLK, a MIX or a SEQ.</td></tr>
+<tr><td>SEQ stepping QNTs or ATNs</td><td>The CVs past them <a href="seq.html#scale-and-range">follow the one under the playhead</a>.</td></tr>
+<tr><td>SEQ right of a POLY</td><td>It <a href="poly.html#arp">arpeggiates</a> the POLY's chord.</td></tr>
+<tr><td>MIX, POLY</td><td>The kind nearest their left, and every module of that kind to their left: SEQs, CVs, CRVs, or ATNs with a signal in. Never a TRG or a QNT. A module is taken once, by the first that asks for its kind (see <a href="mix.html#taking">what a MIX takes</a>).</td></tr>
+</tbody></table>
+</section>
+
+<section id="cables"><h2>Cables</h2>
+<p>A cable into a module's own input changes that module alone. Here a lone CV is cabled into the second of three CVs: that CV follows the cable, still on the QNT's scale, and the SEQ still steps all three.</p>
+[[spans bonding-cable | A lone CV cabled into the second of three CVs after a QNT, and a SEQ stepping them | The cabled CV follows the cable, on the QNT's scale.
+6 > 3 | still steps all three
+4 4 | cabled
+]]
+<p>Four inputs take over from the rig instead.</p>
+<table class="keys"><thead><tr><th>A cable in</th><th>What happens</th></tr></thead><tbody>
+<tr><td>An ATN's IN</td><td>The ATN scales that cable, and sets nothing to its right.</td></tr>
+<tr><td>A POLY's IN</td><td>The POLY <a href="poly.html#fed">splits the cable</a> onto the CVs and TRGs to its right.</td></tr>
+<tr><td>A MIX's IN</td><td>It replaces what the MIX would take, leaving those to a MIX or POLY further right.</td></tr>
+<tr><td>A SEQ's POLY IN</td><td>The SEQ arpeggiates the cable, over a POLY to its left.</td></tr>
+</tbody></table>
+<p>A saved rig keeps only the <a href="rig.html#cables">cables inside it</a>.</p>
+</section>
+
+<section id="remove"><h2>Splitting a rig</h2>
+<p>A GAP splits a rig softly. Nothing acts across it, but both sides stay one rig: one bracket, one RESET, one file when a RIG saves it. Bypassing a module (⌘-E) splits it hard, into two rigs that share nothing, each under its own bracket.</p>
+[[faces
+bonding-gap | Two CVs, a GAP, two CVs, a CLK and a SEQ under one bracket, the SEQ stepping the two CVs on its side | <b>A <a href="gap.html">GAP</a></b>: one rig, two sides.
+bonding-remove | Five CVs, a CLK and a SEQ, the third CV bypassed and faded, a bracket on each side of it | <b>A bypassed CV</b>: two rigs.
+]]
+<p>Either way, the SEQ steps only the two CVs on its side. To take a module out for good, delete it from the <a href="#menu">Atomic menu</a>, which closes the rig up. Rack's own Delete leaves a space, which splits the rig as a bypass does.</p>
+</section>
+
+<section id="menu"><h2>The bracket and the Atomic menu</h2>
+<p>The bracket moves, deletes and duplicates the rig as one. The Atomic menu, on a module's title, puts in, swaps, duplicates and deletes modules without breaking the rig.</p>
+[[keys
+The bracket | drag | move the rig
+The bracket | Delete | delete the rig
+The bracket | ⌘-D | duplicate the rig; with Shift, its cables too
+ATOMIC | click | <span id="reset">RESET: every SEQ and CLK back to the start, across a GAP too; a stopped CLK stays stopped</span>
+A module's title | ⌘-hold | the Atomic menu: a module in its place, or before or after it, by the third the pointer is on
+The menu's top line | click | duplicate the module; with Shift, delete it
+]]
+[[faces
+clk-bracket-word | The middle of a bracket, RESET in red under the pointer | Under the pointer, ATOMIC turns to RESET.
+]]
+<p>RESET also flashes red when the rig falls out of step, for example after a SEQ is dragged to another step (see <a href="clk.html#bracket">the CLK guide</a>).</p>
+</section>
+
+<section id="colour"><h2>Reading a rig</h2>
+<p>Each SEQ has a colour of its own, and what it plays wears it: its playhead, the note it is on, the key it lights on a QNT, its row in a MIX. So the colours show which SEQ plays what.</p>
+[[pic mix-kinds | CV, CV, SEQ, CV, CV, SEQ and a MIX: the first SEQ's playhead and its row in the MIX in yellow, the second's in blue | Two SEQs, each in its own colour, down to their rows in the MIX.]]
+<p>A module no SEQ works for wears the colour of the cable in its IN. With no cable in, it is white while bonded, and Rack's yellow alone or with a cable out of its OUT. For your own colours, copy res/palette.json from the plugin's folder to Atomic/palette.json in Rack's user folder, and edit it.</p>
+<p id="glow">Outputs glow with what they carry: green above 0 V, red below, blue for a poly cable.</p>
+<p id="hex">A number too big for its screen's digits is shown in hexadecimal, with a small square lit. Rest the pointer on it to read it in decimal.</p>
+<p>A drag carries across CV faders, or ATN screens, side by side, so one stroke sets a whole block.</p>
+</section>
+
+<section id="words"><h2>Words</h2>
+<table class="keys"><thead><tr><th>Word</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>lone</td><td>bonded to nothing: a module standing on its own, with a space either side</td></tr>
+<tr><td>rig</td><td>Atomic modules bonded edge to edge, working as one (see <a href="#rig">A rig</a>)</td></tr>
+<tr><td>bracket</td><td>the strip along the top of a rig, with ATOMIC in its middle</td></tr>
+<tr><td>block</td><td>modules of one kind side by side, such as four CVs in a row (see <a href="#block">Blocks</a>)</td></tr>
+<tr><td>poly cable</td><td>one cable that carries up to sixteen voltages at once, such as the notes of a chord</td></tr>
+<tr><td>channel</td><td>one of the voltages in a poly cable; a plain cable has one channel</td></tr>
+<tr><td>V/OCT</td><td>pitch as a voltage: 1 V more is one octave higher, and 0 V is C4</td></tr>
+<tr><td>gate</td><td>a voltage that is high while a note should sound and 0 V while it should not</td></tr>
+<tr><td>trigger</td><td>a very short pulse that marks a moment, such as the start of a note or a reset</td></tr>
+<tr><td>arpeggiate</td><td>play the notes of a chord one at a time, in turn</td></tr>
+<tr><td>quantize</td><td>move a voltage onto the nearest note of a scale</td></tr>
+<tr><td>attenuverter</td><td>turns a signal down, or up, and can turn it upside down</td></tr>
+<tr><td>slew</td><td>a glide from one voltage to the next, instead of a jump</td></tr>
+<tr><td>BLEP</td><td>a way to smooth the sudden jumps in a wave so they cause no aliasing</td></tr>
+<tr><td>aliasing</td><td>harsh tones, out of tune with the note, that a wave with sharp jumps makes at audio rate</td></tr>
+<tr><td>oversampling</td><td>working at several times Rack's sample rate, then filtering back down, to cut aliasing</td></tr>
+</tbody></table>
+</section>

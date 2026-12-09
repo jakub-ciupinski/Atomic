@@ -33,7 +33,7 @@ If they don't appear, check that the file is in the `plugins-` folder rather tha
 
 ## Bugs and ideas
 
-Report bugs and ideas in this repository's Issues. For a bug, give the Atomic and Rack versions, your operating system and the steps that show it; a patch file that shows it helps most.
+Report bugs and ideas in this repository's Issues. Corrections to the manual are welcome as pull requests to its pages in `docs/`. For a bug, give the Atomic and Rack versions, your operating system and the steps that show it; a patch file that shows it helps most.
 
 ## Building
 

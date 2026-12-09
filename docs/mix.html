@@ -1,0 +1,75 @@
+title: MIX, a mixer: Atomic for VCV Rack
+kind: MIX
+name: Mixer
+line: A mixer of up to 64 channels with a master. Bonded, it mixes the modules to its left with no cable.
+---
+<section id="alone"><h2>Alone</h2>
+<p>Each channel of a poly cable at IN gets a fader of its own, and so does every cable stacked there, in that cable's colour. OUT is their sum through the master. The cable feeding the fader under the pointer is drawn over the others, so you can tell which is which.</p>
+<p>A MIX takes up to sixty-four channels, from a poly cable, cables stacked on IN or the modules of a rig, and past fifteen its faders grow thinner to fit the same height.</p>
+[[detail mix-detail | The MIX panel, alone, three cables stacked on IN: the first fader full, the second at 45 per cent, the third muted
+L 3.0 22.15 | Faders | drag up or down for the level
+R 12.6 27.25 | Shift-click | mute, the level kept; Shift-drag across mutes several
+L 3.0 93.5 | Master | the level of the sum
+R 7.6 105.4 | IN | a poly cable, or several stacked
+L 7.6 117.9 | OUT | the sum, on one channel
+]]
+<p>A fader's thickness is its level, and its length how far its signal swings from 0 V in the middle, left for negative and right for positive.</p>
+[[near mix-faders-near-near | Four faders close up: a thick, short bar, a thin, long bar, a faint hairline at zero and an empty row where the channel is muted | 54 115
+L 2.0 21.45 | Full |
+L 2.0 26.27 | Low |
+R 13.2 31.09 | Zero |
+R 13.2 35.91 | Muted |
+]]
+</section>
+
+<section id="bonded"><h2>Bonded</h2>
+<p>In a <a href="bonding.html#rig">rig</a>, a MIX takes the outputs of the modules to its left with no cable, a fader each, the leftmost on the top fader. A cable in IN takes their place.</p>
+[[pic mix-three | Three CVs at -6, +3 and +8 V and a MIX, each fader as long as its CV's voltage | Each fader as long as its CV's -6, +3 or +8 V.]]
+<p>Which modules it takes, and how to choose among them, come next; then three uses, a VCA mixer, submixes, and last the drawbars of an organ.</p>
+</section>
+
+<section id="taking"><h2>What a MIX takes</h2>
+<p>A MIX takes SEQs, CVs, CRVs, and ATNs with a signal in, a cable in IN or <a href="atn.html#arrows">the arrow into IN</a> lit. Of these, it takes the kind nearest its left, and every module of that kind to its left, passing over the others, up to the 64 nearest and as far as the rig <a href="bonding.html#reach">reaches</a>. A <a href="poly.html">POLY</a> takes by the same rule.</p>
+[[spans mix-kinds | CV, CV, SEQ, CV, CV, SEQ and a MIX on two faders, one in each SEQ's colour |
+2 2 | mixed
+5 5 | mixed
+]]
+<p>A module is only ever taken once, by the first MIX or POLY to its right that asks for its kind, so a MIX and a POLY can share out one rig.</p>
+</section>
+
+<section id="label"><h2>Choosing what it takes</h2>
+<p>The rig above is two voices, each SEQ stepping its own pair of CVs, and the MIX hears both. To hear only one, and patch the other elsewhere, choose it on the label at the top of the MIX, which names what it takes: drag it up or down or click its arrows, and double-click to go back to the nearest kind. Besides the other kinds to its left, the label offers each block of a kind, a block being modules of one kind side by side, numbered from the left.</p>
+<p>In the same rig below, SEQs 2 is the second SEQ alone.</p>
+[[spans mix-choose | CV, CV, SEQ, CV, CV, SEQ and a MIX on one fader, in the second SEQ's colour, its label reading SEQs 2 |
+5 5 | mixed
+]]
+</section>
+
+<section id="vca"><h2>A VCA mixer</h2>
+<p>For sounds from outside the rig, put an ATN to the MIX's left for each one and patch the sound into the ATN's IN. The MIX takes every ATN with a cable in it, and the ATN's gain, or a voltage at its <a href="atn.html#alone">×</a>, sets that channel's level, with the MIX's fader on top.</p>
+[[pic mix-vca | Four ATNs at x1.00, x0.70, x0.40 and x0.85, each with a cable in its IN from out of the picture, and a MIX to their right showing the four levels | Four sounds at four levels, one MIX fader over them.]]
+</section>
+
+<section id="submix"><h2>Submixes</h2>
+<p>For a fader per group, end each group with a MIX and put one more MIX after them all. With every CV already taken by a group, the last MIX takes the group MIXes, and each group's master becomes its group fader.</p>
+[[spans mix-submix | CV, CV, MIX, CV, CV, MIX, MIX: the first two MIXes each mixing two CVs, the third mixing the two MIXes |
+0 2 | group one
+3 5 | group two
+6 6 | both
+]]
+</section>
+
+<section id="organ"><h2>An organ of harmonics</h2>
+<p>For example, a <a href="clk.html#audio">CLK in Hz</a> turns the <a href="seq.html">SEQs</a> to its right into oscillators, each playing the shape a <a href="crv.html">CRV</a> draws. SEQs side by side all step the <a href="seq.html#two-heads">same CRV</a>, so eight of them at x1 to x8 are eight harmonics of one note, and the MIX's faders set how loud each one is, like an organ's drawbars.</p>
+[[pic mix-additive | A CLK in Hz, a CRV, eight SEQs at x1 to x8 and a MIX whose faders halve from one to the next | Eight harmonics, each fader at half the level of the one above.]]
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Faders | ⌘-click | solo, again to unsolo; only soloed channels stay drawn, and a soloed channel plays even while muted
+Faders | ⌘-drag | solo only the channel under the pointer, so a drag across the faders plays each one alone in turn; the last one stays soloed
+Master | ⌘-click | clear every mute and solo, the master's mute too
+Faders, master | Shift+⌘-drag | move every channel fader by the same amount, the master staying put; one that reaches the top or zero stops there, so dragging far enough either way brings them all level
+Faders, master | Shift+⌘-double-click | put every channel back to full and unmuted, keeping the master's level and any solo
+]]
+</section>

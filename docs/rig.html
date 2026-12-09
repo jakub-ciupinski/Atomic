@@ -1,0 +1,78 @@
+title: RIG, a rig browser with scenes: Atomic for VCV Rack
+kind: RIG
+name: Rig browser
+line: Saves the rig to its right as a file, and opens saved ones in its place. Its scenes are snapshots of the rig, stepped through by a trigger or morphed by a voltage.
+---
+<section id="open"><h2>Opening a rig</h2>
+<p>A RIG stands at the left end of a <a href="bonding.html#rig">rig</a>, since nothing bonds to its left, and works on every module to its right.</p>
+[[near rig-map-near | The top of the RIG's panel down to SAVE, holding Basic LFO with Shapes | 0 182
+L 1.0 16.4 | Factory rigs | the rigs that come with Atomic (<a href="#factory">the list</a>)
+R 14.2 16.4 | Your rigs | the rigs you save
+L 5.0 21.7 | Arrows | open the previous or next rig at once
+R 13.0 36.0 | Name | click for the list of rigs
+L 0.5 58.3 | Note | write the rig's note; rest the pointer on the name to read it
+R 14.3 58.3 | SAVE | lit while the rig differs from its file
+]]
+<p>A rig you pick replaces every module standing to the RIG's right, with the cables between them, as one undo. It opens on the scene it was saved on, every SEQ and CLK from the start.</p>
+[[pic rig-open | A RIG with the factory's Basic LFO with Shapes opened to its right: a CLK, a CRV drawing a sine and a SEQ | The factory's Basic LFO with Shapes, on the first of its three scenes.]]
+<p>Forty-one rigs come with Atomic, among them a kick drum, an FM voice, a wavefolder and a sequencer that permutates its steps; <a href="#factory">the list</a> closes this page.</p>
+</section>
+
+<section id="save"><h2>Saving a rig</h2>
+<p>SAVE writes the rig to its right as a file in your folder, Atomic/rigs in Rack's user folder, where Your rigs then lists it. Each click makes a new file; Shift-click saves over the file the rig came from. The RIG's right-click menu opens your folder, or sets another.</p>
+</section>
+
+<section id="note"><h2>The note</h2>
+<p>The note goes into the file with the rig: what the rig is for, say, or what each scene holds. Its button is the small sheet at the left of SAVE's row, drawn in outline while the note is empty and filled yellow once something is written. A click opens the note on glass that carries the name's screen on past the RIG's left edge, ten HP wide, to type in; it stays open, its button lit, until the button is clicked again or Escape is pressed. The edit is one step of undo, and a changed note is a change to the rig, so SAVE lights until it is saved.</p>
+<p>With the note closed, resting the pointer on the rig's name shows a written note on the same glass, to read; it goes when the pointer leaves.</p>
+</section>
+
+<section id="cables"><h2>Cables</h2>
+<p>Opening a rig over another also takes away the old rig's cables out to other modules, since a rig file keeps only the cables inside the rig, the RIG's own jacks included. Rack's patch keeps the rest until then. A cable from outside into SCENE, NEXT or PREV stays, since the RIG stays.</p>
+[[pic rig-file-cables | A RIG with the factory's Ring Modulation: two SEQs' OUTs cabled into an ATN across a GAP, the ATN's OUT cabled to a MIX standing apart | The red and orange cables are in the rig file; the green one is not.]]
+</section>
+
+<section id="scenes"><h2>Scenes</h2>
+<p>Store a melody in each scene, or one pattern in four keys, and go from one to the next as the music plays. A scene is a snapshot of every setting of every module to the RIG's right, modes and menu settings included; it holds no cables.</p>
+[[near rig-hand-near | The RIG's scene screen on scene 2, and the four rows of buttons under it, REPLACE pulsing | 181 251
+R 14.8 65.3 | Scene | click the arrows, or drag
+L 1.5 70.9 | REPLACE | write the rig over this scene; pulses while the rig differs from it
+R 13.8 74.8 | INSERT | store the rig as a new scene after this one
+L 1.2 78.7 | COPY | this scene, for PASTE
+R 14.0 78.7 | PASTE | the copy, as a new scene after this one; Shift-click writes it over this one
+L 2.0 82.6 | DELETE | take this scene out
+]]
+</section>
+
+<section id="moving"><h2>Going to a scene</h2>
+<p>A trigger into NEXT or PREV goes to the next scene or the one before, round from the last to the first. Going to a scene by hand or by trigger restarts every SEQ and CLK to the RIG's right, as the bracket's <a href="bonding.html#reset">RESET</a> does, so each scene starts on its first step; a voltage at SCENE, below, restarts nothing.</p>
+<p>For example, a SEQ's EOC cabled into NEXT plays the next scene each time the sequence comes round, a song of one verse a scene. Both ends of that cable are in the rig, so the file keeps it.</p>
+[[pic rig-song | A RIG, a CLK, four CVs and a SEQ, the SEQ's EOC cabled into the RIG's NEXT, the RIG on scene 3 | Three scenes, a melody each, played one after another.]]
+</section>
+
+<section id="edits"><h2>Changes not yet stored</h2>
+<p>A setting changed after its scene was stored is in no scene yet, and REPLACE pulses, as in the close-up of the buttons, until REPLACE writes it into this scene or INSERT stores it as a new one.</p>
+<p>Until then it lives only on the panel. Going to a scene puts the scene's value back over it; if you went there by a click or a drag, undo returns your change. SAVE leaves it out, since a rig with scenes is saved as its scenes. Recall scene, in the RIG's right-click menu, throws it away.</p>
+</section>
+
+<section id="voltage"><h2>By voltage</h2>
+<p>To choose the scene from elsewhere in the patch, or to sweep slowly from one scene to another, cable a voltage into SCENE: 1 V is the first scene, 2 V the second, and so on. Between two whole volts it morphs the two scenes. Whatever moves smoothly, a fader, a curve, a gain or a tempo, slides from one scene's value to the other's, and whatever clicks, a key, a trigger or a mode, switches halfway.</p>
+[[faces
+rig-morph-1 | A RIG and two CVs at -7 and +5 V, a CV standing apart at +1 V cabled into SCENE | 1 V
+rig-morph-15 | The same rig, the CV standing apart at +1.5 V, both CVs at +1 V | 1.5 V
+rig-morph-2 | The same rig, the CV standing apart at +2 V, the CVs at +9 and -3 V | 2 V
+]]
+<p>SCENE restarts nothing, so one CLK plays the pattern on unbroken while the voltage swaps its steps' values: a slower SEQ choosing new notes every few bars, or an LFO drifting the melody between two scenes. While SCENE is patched the jack alone chooses: NEXT, PREV and the arrows do nothing, PASTE and DELETE restart nothing, and a setting you move holds only until the voltage moves.</p>
+<p>For whole scenes from a smooth source such as an LFO, put a QNT in between as a <a href="qnt.html#divider">volt divider</a> of ten parts, a volt each, which takes the voltage down to the whole volt below.</p>
+</section>
+
+<section id="factory"><h2>The factory rigs</h2>
+<p>They stand in five folders, which the list under the name shows as submenus.</p>
+<table class="keys"><thead><tr><th>Folder</th><th>Rigs</th></tr></thead><tbody>
+<tr><td>Sequencers</td><td>CV Basic 8-Step, CV Basic Quantized, CV Chained 16-Step, CV Cross-modulated 6-Step, CV Meta-Sequencer, CV Multiple Playheads, CV Permutating 8-Step, CV Recording, Polyphonic Arpeggiated Chords, Polyphonic Piano Roll, Trigger 16 Step, Trigger Multichannel, Trigger Polymetric, Trigger Reset Trick, Trigger Swing Trick</td></tr>
+<tr><td>Modulation</td><td>Basic AD Envelope, Basic LFO with Shapes, Detailed Envelope, Meta-Envelope, Meta-LFO, Pulse Bass Envelope</td></tr>
+<tr><td>Utility</td><td>Fader Bank, Function, Micro Mixer, Mixer 16, Mixer 4, Polyphonic Unpacker, Rectifiers, Sample and Hold, Sequential Switch or Router</td></tr>
+<tr><td>Synthesis</td><td>Additive, FM Basic, FM DX7, Kick Drum, Phase Distortion, Ring Modulation, Super Saw, Sync</td></tr>
+<tr><td>Effects</td><td>Stereo Bit Crusher, Wavefolder, Waveshaper</td></tr>
+</tbody></table>
+</section>

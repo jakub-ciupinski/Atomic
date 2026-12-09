@@ -1,0 +1,139 @@
+title: QNT, a quantizer: Atomic for VCV Rack
+kind: QNT
+name: Quantizer
+line: A quantizer and a chord source, in three variants: a keyboard, a piano roll and a volt divider. Bonded, it puts CV faders on its notes.
+---
+<section id="variants"><h2>Three variants</h2>
+<p>A QNT is three quantizers in one panel: a keyboard, a piano roll and a volt divider. Each snaps IN to its notes, and with nothing in IN each gives its notes at OUT as a chord. Bonded to the left of <a href="cv.html">CV faders</a>, each puts the faders on its notes, so a <a href="seq.html">SEQ</a> plays them as a melody. Rest the pointer on the title and an arrow appears either side of it: click one for the next variant. Each variant keeps its own settings while you try the others.</p>
+[[faces
+qnt-zoom-title-arrows | The QNT's title close up, an arrow either side | The arrows, shown only under the pointer.
+]]
+[[faces
+qnt-keys | The QNT as a keyboard, C minor pentatonic lit | <b>Keyboard</b>, a scale, the same in every octave.
+qnt-roll-chord | The QNT as a piano roll, five notes drawn far apart | <b>Piano roll</b>, a chord voiced as drawn.
+qnt-div | The QNT as a volt divider of ten parts | <b>Volt divider</b>, 10 V in equal parts.
+]]
+</section>
+
+<section id="keys"><h2>The keyboard</h2>
+[[detail qnt-keys | The QNT as a keyboard, C minor pentatonic lit
+L 6.0 16.7 | Transpose | drag up or down (see <a href="#transpose">Transpose</a>)
+R 14.4 16.7 | ° | lit, the transpose counts degrees of the scale
+L 3.0 76.0 | Keys | click to light or clear; drag across for several
+R 7.6 105.4 | IN | snapped to the nearest lit key, a poly cable channel by channel
+R 7.6 117.9 | OUT | the snapped voltage, or with IN empty the lit keys as a chord
+]]
+<p>With nothing in IN, the chord at OUT runs from C4 up, one channel a lit key, ready for a poly oscillator. A <a href="seq.html#alone">SEQ</a> with no modules to its left arpeggiates it.</p>
+
+<h3 id="faders">A melody on CV faders</h3>
+<p>Bonded to the left of CV faders, a keyboard puts each fader on a lit key, and the fader names the note it plays (see <a href="cv.html#notes">Notes</a> in the CV guide). An ATN on either side of the QNT narrows the faders to the <a href="atn.html#span">range you play in</a>.</p>
+[[pic atn-qnt | A CLK, an ATN reading A2 to A4, a QNT in C major, four CV faders on D3, C4, G3 and G4, and a SEQ, bonded into one rig | A melody in C major, the ATN keeping it between A2 and A4.]]
+
+<h3 id="transpose">Transpose</h3>
+<p>Drag the top screen to transpose everything the keyboard gives out: what comes in at IN, the chord and the faders. By default it counts degrees of the scale, so a melody moves along the lit keys and stays in key. Click the ° and it counts semitones, carrying the scale to a new key and renaming the keys.</p>
+<p>Below, the rig above transposed one step each way.</p>
+[[faces
+qnt-tr-degrees-rig | The same rig transposed one degree: the screen reads +1 with the degree sign, the keys as before, the faders on E3, D4, A3 and A4 | <b>By degrees</b>, +1: still C major.
+qnt-tr-semis-rig | The same rig transposed one semitone: the keys renamed Db to C, the faders on Eb3, Db4, Ab3 and Ab4 | <b>By semitones</b>, +1: D flat major.
+]]
+<p>To move the melody from a voltage, use an ATN's +, which moves the faders <a href="atn.html#span">along the scale</a>.</p>
+
+<h3 id="shape">Reshaping the scale</h3>
+<p>To move a melody into another mode on the same root, ⌘-drag over the keys. The lit pattern slides round the octave a semitone at a time while the keys stay where they are, so C is still the root and the mode changes under it. In a rig the <a href="bonding.html#rig">bracket</a> names the scale as you drag.</p>
+<p>For example, C major slid up three semitones lights C, D, Eb, F, G, Ab and Bb: C aeolian, the minor on the same C.</p>
+[[faces
+qnt-rotate-major | A keyboard in C major | <b>Before</b>, C major.
+qnt-rotate-aeolian | The same keyboard turned up three semitones: C, D, Eb, F, G, Ab and Bb lit | <b>After</b>, C aeolian.
+]]
+<p>For a scale that differs from one octave to the next, Shift-drag over the keys to add octaves, up to ten. The first time, the new octaves copy the first one's keys; after that each octave is lit on its own, and the whole pattern repeats above and below them. The chord at OUT is then every lit key of every octave.</p>
+[[faces
+qnt-octaves | A keyboard of two octaves: C and G lit in the lower, C minor pentatonic in the upper | <b>Two octaves</b>, root and fifth below, a pentatonic above.
+]]
+<p>Shift+⌘-drag on a key detunes it alone, up to 99 cents either way, for just intervals or a tuning of your own. The key shows its cents in place of its name.</p>
+[[faces
+qnt-detune | A keyboard in C major, its E reading -14 and its B -12 | <b>Detuned</b>, a just E and B.
+]]
+</section>
+
+<section id="roll"><h2>The piano roll</h2>
+[[detail qnt-roll-chord | The QNT as a piano roll of four octaves holding C2, G2, E3, B3 and D4
+L 1.2 55.9 | D4 |
+L 1.2 60.4 | B3 |
+L 1.2 70.9 | E3 |
+L 1.2 85.0 | G2 |
+L 1.2 95.7 | C2 |
+R 7.6 16.7 | Transpose | in semitones; the notes sound moved and stay drawn
+R 12.0 40.0 | Roll | click to draw or clear a note; drag across for several; hold Shift to name the Cs; Shift-drag for more octaves, four to start
+R 7.6 105.4 | IN | snapped to the nearest note drawn
+R 7.6 117.9 | OUT | the snapped voltage, or with IN empty the chord as drawn
+]]
+<p>For a chord voiced the way you play it, draw it on the roll. Each note drawn is its own pitch and none repeats in other octaves, so OUT plays exactly the chord drawn, spread or close, and IN can land on nothing else.</p>
+<p>For example, over this chord 0 V at IN, which is C4, gives B3, and 5 V gives D4, the highest note.</p>
+
+<h3 id="roll-faders">CV faders on a roll</h3>
+<p>Over a roll, each fader's travel is shared among the notes drawn, so wherever it stands it plays one of them. An ATN on either side of the QNT spreads the chord about its lowest note: x1 plays it as drawn, x0 puts every fader on the lowest note, and between the two the intervals shrink off the semitones, so at x0.50 the odd ones land on quarter tones. Its offset transposes in semitones.</p>
+[[faces
+qnt-atn-roll-x1 | An ATN at x1 over a roll of C3, G3, E4 and B4, four faders on C3, G3, B4 and E4, and a SEQ | <b>x1</b>, the notes drawn.
+qnt-atn-roll-x05 | The same at x0.50, the faders on C3, E3 less 50 cents, C4 less 50 cents and Ab3 | <b>x0.50</b>, every interval halved, E3 and C4 a quarter tone flat.
+]]
+<p>For example, an envelope into the ATN's × opens the melody out of a single note into the chord, through the quarter tones on the way.</p>
+</section>
+
+<section id="divider"><h2>The volt divider</h2>
+<p>The volt divider cuts 10 V into equal parts, up to 255, and snaps IN to the lines between them: for choosing one of so many things by voltage, for a scale of any number of equal notes, and, bent, for the harmonic series.</p>
+[[detail qnt-div | The QNT as a volt divider of ten parts
+L 7.6 16.7 | Parts | drag up or down, up to 255
+R 10.0 55.0 | Face | drag to bend the parts, double-click for equal (see <a href="#spacing">Spacing</a>)
+R 7.6 105.4 | IN | snapped to a line
+R 7.6 117.9 | OUT | the snapped voltage, or with IN empty the lines as a chord
+]]
+<p>For example, ten parts take an LFO to whole volts, which is how a <a href="rig.html">RIG</a>, the module that stores a rig's scenes, chooses whole scenes.</p>
+<p>For N equal notes to the octave, set ten times N, so 120 parts is twelve-tone equal temperament and 190 nineteen. Past 99 the screen counts in <a href="bonding.html#hex">hexadecimal</a>, so 120 reads 78 and 190 reads bE.</p>
+<p>With nothing in IN, OUT gives the first sixteen lines from 0 V up as a chord. Forty parts, a quarter volt apart, stack minor thirds into a diminished chord nearly four octaves tall.</p>
+<p>A voltage goes to the line at or below it, toward 0 V, rather than the nearest, so the divider counts whole parts as an index does: at ten parts 2.9 V gives 2 V, and -2.9 V gives -2 V. The lines carry on past 10 V and below 0 V.</p>
+
+<h3 id="spacing">Spacing</h3>
+[[faces
+qnt-div-equal | A volt divider of eight equal parts | <b>Equal</b>, eight parts.
+qnt-div-log | A volt divider of eight parts bent fully toward log, the lines crowding toward the top | <b>Toward log.</b>
+qnt-div-harm | A volt divider on the harmonic series, eight harmonics | <b>Harmonics</b>, eight.
+]]
+<p>Bent toward log the parts crowd toward the top, and toward exp toward the foot, so a stepped level or rate moves in fine steps at one end of its range and coarse ones at the other.</p>
+<p>Past full log the face turns into the harmonic series, and the top number counts harmonics. At 1 V per octave they are the harmonics of C4, the fundamental on 0 V, the second harmonic on 1 V, the third on 1.585 V, and so on up.</p>
+<p>For example, eight harmonics into a <a href="clk.html">CLK</a>'s RATE jack, where a volt doubles the rate, allow only whole ratios: a slow LFO through them steps the clock among x1 to x8.</p>
+
+<h3 id="div-faders">CV faders on a divider</h3>
+<p>Over a divider each fader stands on a line, 0 V to 10 V across its travel. Over the harmonics the faders walk the series, a melody in natural intervals.</p>
+[[pic qnt-div-faders-harm | A CLK, a QNT on eight harmonics, five CV faders on 0, 2, 3, 2.32 and 1.58 V, and a SEQ | Five faders on the harmonics of C4.]]
+<p>An ATN on either side of the QNT sets the range the lines fill: its offset is the centre and its gain how far the range reaches either side, x1 reaching 10 V each way. Over the harmonics its offset moves the fundamental, a volt an octave, and its gain stretches the series, x1 leaving it whole.</p>
+<p>For example, at x1 and 0 V eight parts spread from -10 V to +10 V, a line every 2.5 V.</p>
+</section>
+
+<section id="side"><h2>QNTs side by side</h2>
+<p>For a chord progression, stand QNTs side by side to the left of a SEQ: each QNT is a step, so the SEQ plays a <a href="seq.html#chords">chord for each step</a>, or quantizes a melody coming in at its QNT IN by a <a href="seq.html#quantizer">scale for each step</a>.</p>
+<p>QNTs bonded side by side are always one variant, so an arrow on one switches them all, and a ⌘-drag on any one's transpose moves them all.</p>
+<p>Under a SEQ, the small arrows either side of IN and OUT give each jack a second job: IN as JUMP sends the playhead to this QNT on a trigger, its cable then quantizing nothing, and OUT as TRG fires as the playhead lands on it (see <a href="seq.html#step-jacks">Steps that jump and fire</a>). A click on the arrows sets every QNT of the block, ⌘-click this one alone.</p>
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Transpose | Shift-drag | by octaves
+Transpose, QNTs side by side | ⌘-drag | transpose them all
+Transpose, QNTs side by side | ⌘-double-click | set them all back to 0
+Keys | ⌘-drag | slide the scale round the octave
+Keys | Shift-drag | add or remove octaves
+A key | Shift+⌘-drag | detune it
+Piano roll | Shift | name the Cs
+Piano roll | Shift-drag | add or remove octaves
+Piano roll | ⌘-drag | move the notes drawn
+Piano roll | Shift+⌘-drag | scroll the roll along the piano
+Divider's face | Shift-drag | snap to exp, log and the harmonics
+Divider's face | ⌘-drag | fine steps
+CV fader over a divider | Shift-drag | to the line nearest a whole volt
+CV fader over a divider | ⌘-drag | move every touching fader by the same volts
+ATN's offset over a piano roll | Shift-drag | by octaves
+ATN's offset over a piano roll | ⌘-drag | by cents
+ATN's offset over a piano roll | Shift+⌘-drag | by cents, more slowly
+IN or OUT arrows, under a SEQ | ⌘-click | this QNT alone, where a click sets the block
+]]
+</section>

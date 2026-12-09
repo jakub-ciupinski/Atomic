@@ -1,0 +1,194 @@
+title: Atomic for VCV Rack
+description: Atomic modules bond on contact: push them edge to edge and they become one module of your own making.
+line: Atomic modules bond on contact: push them edge to edge and they become one module of your own making.
+---
+  <h1>Atomic for VCV Rack</h1>
+  <p class="blurb">Atomic modules bond on contact. Push them edge to edge and they work as one module of your own making. Sequencers, complex LFOs, multi-segment envelopes, generative machines, sound synthesis and more: as simple or as wild as you like.</p>
+  <nav><a href="#clk">CLK</a> <a href="#seq">SEQ</a> <a href="#trg">TRG</a> <a href="#cv">CV</a> <a href="#crv">CRV</a> <a href="#atn">ATN</a> <a href="#qnt">QNT</a> <a href="#mix">MIX</a> <a href="#poly">POLY</a> <a href="#rig">RIG</a> <a href="#gap">GAP</a> <a href="#build">BUILD A RIG</a> <a href="#examples">EXAMPLES</a></nav>
+</header>
+
+<main>
+[[hero hero-rails | On Rack's rails, twelve modules standing apart join into a rig: the CVs with the SEQ, then the ATN, whose offset a hand sets two volts higher as every CV follows, then the QNT and the CLK, and the sequencer plays its eight steps once]]
+
+<section class="all" id="modules"><h2>The modules</h2>
+<p>Every Atomic module is designed to be fully functional on its own, even outside the Atomic ecosystem.</p>
+<p>In Rack, Atomic Help at the foot of any module's right-click menu opens its page here and the tutorials that teach it.</p>
+<div class="modules">
+[[card clk | Clock | A clock in BPM or in Hz.
+face clk-alone | BPM
+16.7 | Tempo | in BPM
+24.1 | Rate | ticks per beat
+29.8 | RUN | start and pause
+53.1 | CLK | follow an external clock
+79.3 | RESET | restart the beat
+117.9 | CLK | the clock
+face clk-hz | Hz
+16.7 | Frequency | in Hz
+40.1 | V/OCT | pitch from a voltage
+92.3 | PHASE | the cycle by voltage
+105.4 | PHASE | a rising ramp
+117.9 | CLK | a square at that pitch
+]]
+[[card seq | Sequencer | An arpeggiator or a sequencer. Can be clocked by a CLK.
+face seq-alone |
+16.7 | Step | the playhead
+24.1 | Rate | steps per tick
+29.8 | Mode | play, halt, once, preview
+40.1 | POLY IN | a chord to arpeggiate
+53.1 | CLK | a clock
+92.3 | PHASE | the playhead by voltage
+117.9 | OUT | the sequence
+]]
+[[card trg | Triggers | Trigger buttons. Can be sequenced by a SEQ.
+face trg-alone |
+16.1 | Pulse | fire once, or toggle
+20.05 | Triggers | click to fire or light
+105.4 | IN | a poly cable drives them
+117.9 | OUT | one trigger per channel
+]]
+[[card cv | Constant voltage | A fader that holds a voltage. Can be sequenced by a SEQ.
+face cv-alone |
+55.0 | Fader | -10 V to +10 V
+105.4 | IN | replaces the fader
+117.9 | OUT | the value
+]]
+[[card crv | Curve | A function or shape. Stepped by a SEQ, several CRVs form splines for LFOs, envelopes, oscillators and voltage utilities.
+face crv-alone |
+20.0 | Start | the voltage it starts from
+48.0 | Shape | the bend between
+76.0 | End | the voltage it ends on
+92.3 | SHAPE | the bend from a voltage
+105.4 | IN | where on the curve
+117.9 | OUT | the curve's voltage
+]]
+[[card atn | Attenuverter | An attenuverter with offset, and a VCA. Can be sequenced by a SEQ, and can set the range of CVs and CRVs.
+face atn-alone |
+40.0 | Screen | gain left, offset right
+79.3 | × | gain from a voltage
+92.3 | + | offset from a voltage
+105.4 | IN | a signal
+117.9 | OUT | scaled and moved
+]]
+[[card qnt | Quantizer | A multi-octave quantizer with microtuning, a piano roll or a voltage divider. Interacts with CV modules, and can be sequenced by a SEQ.
+face qnt-keys | Keys
+16.7 | Transpose | in degrees or semitones
+59.0 | Keys | light a scale
+105.4 | IN | a voltage to snap
+117.9 | OUT | quantized, or a chord
+face qnt-roll | Roll
+16.7 | Transpose | in degrees or semitones
+59.0 | Roll | draw a chord
+117.9 | OUT | the chord
+face qnt-div | Divider
+16.7 | Parts | equal steps across 10 V
+59.0 | Spacing | equal, bent, or harmonics
+117.9 | OUT | snapped to the parts
+]]
+[[card mix | Mixer | A 15-channel micro-mixer with fully adjustable individual levels and master. Can automatically capture the outputs of other Atomic modules in a rig.
+face mix-alone |
+17.05 | Levels | each channel adjusted on its own by a mouse drag
+93.55 | Master | the sum
+105.4 | IN | a poly cable, or several stacked
+117.9 | OUT | the mix
+]]
+[[card poly | Polyphony | Merges or unpacks poly signals. Can automatically capture the outputs of other modules in the rig, or split a poly cable across them.
+face poly-alone |
+17.05 | Channels |
+27.2 | Left out | each channel can be removed on its own, the poly stack renumbering what remains
+105.4 | IN | a poly cable
+117.9 | OUT | the channels, one each
+]]
+[[card rig | Rig browser | A preset manager. Saves the rig to its right as a file. Its scenes are snapshots of the rig, recalled by click or by voltage.
+face rig-alone |
+16.4 | Factory, user | which rigs to list
+36.0 | Name | click for the rigs
+58.3 | SAVE | the rig as a file
+65.3 | Scene | the rig's snapshots
+92.3 | SCENE | choose by voltage
+105.4 | PREV | a trigger: the scene before
+117.9 | NEXT | a trigger: the next scene
+]]
+[[card gap | Gap | A blank panel that bonds with other Atomic modules. Splits the rig into independent sub-sections.
+face gap-alone |
+]]
+</div></section>
+
+<section class="build" id="build"><h2>How to build your own rig</h2>
+<div class="step">
+  <h3><span class="n">1</span>You want to build your own sequencer?</h3>
+  <p>Drop a SEQ.</p>
+  [[pic story-1 | A SEQ alone]]
+</div>
+<div class="step">
+  <h3><span class="n">2</span>You want it to sequence voltages?</h3>
+  <p>Put five CVs on its left. Push them edge to edge and they <a href="bonding.html">bond</a>; a strip, the bracket, appears along the top of all six. Each CV is now a step.</p>
+  [[loop bond-cv | A SEQ pushed against five CVs, bonding into a five-step sequencer]]
+</div>
+<div class="step">
+  <h3><span class="n">3</span>You want those steps quantized?</h3>
+  <p>Put a QNT on the left of the CVs. It comes with C major lit; click keys to light another scale. Every CV now lands on a lit key and shows its note.</p>
+  [[loop bond-qnt | A QNT pushed against the CVs, which turn to notes]]
+</div>
+<div class="step">
+  <h3><span class="n">4</span>You want to set the range in semitones?</h3>
+  <p>Add an attenuator. The ATN detects the quantizer in the rig and automatically switches its interface to display voltages as semitones.</p>
+  [[loop bond-atn | An ATN pushed against the QNT, setting the CVs' range]]
+</div>
+<div class="step">
+  <h3><span class="n">5</span>You want the sequencer to have its own clock?</h3>
+  <p>Put a CLK anywhere to the left of the SEQ.</p>
+  [[loop bond-clk | A CLK pushed against the left of the rig, which starts to play]]
+</div>
+<div class="step">
+  <h3><span class="n">6</span>You want to keep your little sequencer?</h3>
+  <p>Put a RIG at the far left and click SAVE. Everything to its right goes into a rig file that the RIG can open again.</p>
+  [[loop bond-rig | A RIG pushed against the far left of the rig]]
+</div></section>
+
+<section class="examples" id="examples">
+<h2>Examples</h2>
+<p class="sub">A kick drum, an FM voice, a wavefolder, sequencers that permutate and record: all made of the same eleven modules.</p>
+[[gallery
+ex-cv-basic-8-step | CV Basic 8-Step | eight CVs stepped by a SEQ on a CLK, the plainest sequencer there is. Drag across the CVs to set every step in one stroke.
+ex-cv-basic-quantized | CV Basic Quantized | the same eight steps through a QNT and an ATN, which set the scale, the range and the transposition.
+ex-cv-chained-16-step | CV Chained 16-Step | sixteen CVs, the first four cabled into the other twelve, so four faders reshape the whole sequence.
+ex-cv-cross-modulated-6-step | CV Cross-modulated 6-Step | three SEQs on one scale and one clock, two of them cabled into steps of the third.
+ex-cv-meta-sequencer | CV Meta-Sequencer | six CVs whose QNTs and ATNs are stepped by sequencers of their own.
+ex-cv-multiple-playheads | CV Multiple Playheads | one sixteen-step sequence read by three SEQs at once, a POLY gathering their outputs into one cable.
+ex-cv-permutating-8-step | CV Permutating 8-Step | two eight-step sequencers, the first cabled into the PHASE of the second to reorder its steps, with eight scenes saved as examples.
+ex-cv-recording | CV Recording | a three-step sequence recorded into the seven CVs of a second SEQ as it plays. A keyboard's CV and gate step in a sequence the same way.
+ex-polyphonic-arpeggiated-chords | Polyphonic Arpeggiated Chords | four QNTs as chords, a SEQ stepping through them, a POLY passing each chord on and a second SEQ arpeggiating it.
+ex-polyphonic-piano-roll | Polyphonic Piano Roll | sixteen QNTs as a roll of chords, one SEQ stepping through them.
+ex-trigger-16-step | Trigger 16 Step | two TRGs and a SEQ, a trigger pattern of sixteen steps.
+ex-trigger-multichannel | Trigger Multichannel | eight TRGs stepped together, one a channel, a POLY gathering them into one cable.
+ex-trigger-polymetric | Trigger Polymetric | three TRGs of different lengths, each with its own SEQ, on one clock.
+ex-trigger-reset-trick | Trigger Reset Trick | a TRG whose steps are cabled to SEQs: a cable out sends a pulse as the playhead passes, a cable in flips the step when a pulse arrives.
+ex-trigger-swing-trick | Trigger Swing Trick | a CRV bending the CLK's rate within each beat, the ATN before it setting how much the triggers swing.
+ex-basic-ad-envelope | Basic AD Envelope | a CLK, a CRV and a SEQ make an attack and decay, fired through the CLK's RESET.
+ex-basic-lfo-with-shapes | Basic LFO with Shapes | a CRV read by a SEQ as an LFO, three scenes for sine, triangle and saw, the CLK's OUT for the square.
+ex-detailed-envelope | Detailed Envelope | nine CRVs joined into one envelope, fired by a TRG cabled into the CLK's RESET. An ATN before them sets its range, 0 to 10 V.
+ex-meta-envelope | Meta-Envelope | three CRVs each read by a SEQ, the first two cabled into the third, for envelopes that seldom repeat.
+ex-meta-lfo | Meta-LFO | SEQs reading CRVs at rates of their own and cabled into one another, LFOs moving LFOs.
+ex-pulse-bass-envelope | Pulse Bass Envelope | eight CRVs joined into a short, punchy envelope, a 5 ms slew on the SEQ's output keeping it free of clicks.
+ex-fader-bank | Fader Bank | sixteen CVs gathered into one polyphonic cable by a POLY, an ATN setting their range.
+ex-function | Function | CVs and CRVs split in two by a GAP, mapping one voltage through a drawn curve.
+ex-micro-mixer | Micro Mixer | a lone MIX with four cables piled into its input, a mixer of up to 64 channels, each at its own gain.
+ex-mixer-16 | Mixer 16 | sixteen ATNs and a MIX, a sixteen-channel mixer.
+ex-mixer-4 | Mixer 4 | four ATNs and a MIX make a four-channel mixer. Cable a sound into each ATN's IN and the MIX takes them.
+ex-polyphonic-unpacker | Polyphonic Unpacker | a POLY opens a polyphonic cable into sixteen CVs, any of them set by hand or by a cable, and a second POLY packs them again.
+ex-rectifiers | Rectifiers | an ATN's input bent by two CRVs, four scenes for half-wave, full-wave and two softer kinds.
+ex-sample-and-hold | Sample and Hold | a wave made by a CRV and a SEQ, sampled into a CV by a second SEQ on a CLK of its own.
+ex-sequential-switch-or-router | Sequential Switch or Router | four ATNs and a SEQ, switching four inputs to one output, or routing one input to four.
+ex-additive | Additive | one CRV read by eight SEQs at harmonic rates, a MIX setting each overtone's level.
+ex-fm-basic | FM Basic | two oscillators, each a CLK, a CRV and a SEQ, split by a GAP. Two ATNs on the left modulate the right, cabled across the GAP.
+ex-fm-dx7 | FM DX7 | a six-operator voice: six SEQs as operators, their RATEs the ratios, six ATNs setting how deep each modulates.
+ex-kick-drum | Kick Drum | a TRG firing a phasor, a pitch envelope and a level envelope, all CRVs, around one CRV oscillator.
+ex-phase-distortion | Phase Distortion | a CRV and a SEQ make a phasor, bent by a CV, which drives a second CRV and SEQ as an oscillator.
+ex-ring-modulation | Ring Modulation | two oscillators multiplied by a lone ATN.
+ex-super-saw | Super Saw | a CLK in Hz, a CRV for the wave and seven SEQs summed by a MIX.
+ex-sync | Sync | an oscillator after the GAP hard-synced by the one before it, a cable into its RESET.
+ex-stereo-bit-crusher | Stereo Bit Crusher | two QNTs dividing the volts, a bit crusher for each side.
+ex-wavefolder | Wavefolder | an ATN's input folded through three CRVs, the ATN setting the drive.
+ex-waveshaper | Waveshaper | an ATN's input shaped by four CRVs, the ATN setting the drive and clamping its output.
+]]
+</section>

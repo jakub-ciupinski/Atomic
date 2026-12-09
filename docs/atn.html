@@ -1,0 +1,78 @@
+title: ATN, an attenuverter: Atomic for VCV Rack
+kind: ATN
+name: Attenuverter
+line: An attenuverter with offset, and a VCA, that also works on the modules bonded beside it.
+---
+<section id="alone"><h2>Alone</h2>
+<p>The band left dark on the screen is the range OUT can reach. The gain sets how wide it is, and the offset where its middle sits.</p>
+[[detail atn-bonded-detail-crop | The ATN panel at a gain of x0.50 and an offset of +2 V, bonded, both its arrows drawn
+L 0.3 27.4 | Gain | the left half, dragged up or down; x0.50 here
+R 15.0 35.4 | Offset | the right half, dragged up or down; +2 V here
+R 10.6 22.3 | Range | its ends, +7 V and -3 V here, are where +10 V and -10 V at IN land
+R 11.0 69.9 | Range arrow | bonded: lit while it sets the range of the modules to its right; click to switch
+R 7.6 79.3 | × | the gain by voltage: 10 V keeps it as set, 0 V leaves only the offset, below 0 V inverts
+L 7.6 92.3 | + | added to the offset
+L 3.0 96.4 | IN arrow | bonded: lit while it takes the module to its left as IN; click to switch
+L 7.6 105.4 | IN | the signal
+R 12.4 112.4 | Clamp | click to light it; while lit, OUT stays inside the range
+L 7.6 117.9 | OUT | IN times the gain, plus the offset
+]]
+<p>The gain stops at x1 and x-1. Start a new drag from the stop and it carries on past it, up to x10, for a signal too quiet to use as it is.</p>
+<p>With an envelope at × and the offset at 0, the ATN is a VCA, and a poly envelope gives each channel of a poly IN its own level.</p>
+</section>
+
+<section id="bonded"><h2>Bonded</h2>
+<p id="arrows">Bonded, an ATN either sets the range of the modules to its right or takes the signal to its left. Where it stands decides: with something to set on its right it sets the range, with nothing there it takes the left, and the lit arrow shows which.</p>
+[[buttons
+atn-arrow-range-crop | A SEQ, an ATN and a CV fader: the ATN's arrow under the screen lit, its arrow into IN unlit | <b>Between a <a href="seq.html">SEQ</a> and CV faders</b> it sets their range, the arrow under the screen lit. | 140,416 105,592
+atn-arrow-take-crop | A CV fader, a SEQ and an ATN with nothing to its right: the ATN's arrow into IN lit | <b>With nothing to its right</b> it takes the SEQ, the arrow into IN lit. | 195,592
+]]
+<p>Click the unlit arrow to switch jobs. A cable in IN takes over from both, and the ATN scales that cable as it does alone.</p>
+
+<h3 id="range">Range</h3>
+<p>To the left of <a href="cv.html">CV faders</a>, Atomic's fader modules, the ATN sets the range they move in, and the band on its screen is that range. It sets the points of <a href="crv.html#range">CRVs</a>, the curves you draw, the same way.</p>
+<p>For example, a gain of x0.50 and an offset of +5 V keep the faders between 0 V and +10 V, for an input that wants only positive voltages.</p>
+[[near atn-range-near-faders | An ATN at gain 0.50 and offset 5 beside four CV faders, its band from 0.0 to 10.0 | 0 380
+L 0.7 14.6 | Band's top | 10.0 V
+L 0.7 41.0 | Band's bottom | 0.0 V
+R 10.7 14.6 | Fader's top | +10 V
+R 10.7 96.4 | Fader's bottom | 0 V
+]]
+
+<h3 id="take">Taking the signal to its left</h3>
+<p>To scale or offset a SEQ, a CV fader, a CRV or a <a href="mix.html">MIX</a> without a cable, stand an ATN to its right with no CV faders or CRVs past it to set. The ATN takes that module's OUT as its IN.</p>
+[[pair atn-take | An ATN taking the SEQ to its left, its IN arrow lit, its screen in the SEQ's yellow | atn-cabled | A SEQ's OUT cabled into a lone ATN's IN, its screen in the cable's red | ]]
+<p>Several ATNs side by side all take that one signal, each at its own gain and offset, so one SEQ can play at several levels, or upside down. A drag carried sideways across their screens sets the gain, or the offset, of every ATN it crosses.</p>
+[[pic atn-take-three | Three ATNs taking one SEQ, at gains of 1.00, 0.50 and -0.50 | One SEQ at x1, x0.50 and x-0.50.]]
+<p>After a <a href="poly.html">POLY</a>, which gathers modules into one poly cable, each ATN takes the next channel instead, as a <a href="poly.html#strips">channel strip</a>.</p>
+
+<h3 id="stepped">Stepped by a SEQ</h3>
+<p>To the left of a SEQ, ATNs are its steps. ATNs that set a range give the faders the range of the one under the playhead, so a sequence can widen for a chorus and narrow for a breakdown (see <a href="seq.html#scale-and-range">the SEQ guide</a>). ATNs with signals cabled into them make the SEQ a <a href="seq.html#route">sequential switch or a router</a>, and one with nothing in IN plays its offset as its step, so fixed voltages and live signals share one sequence.</p>
+<p>A stepped ATN's IN and OUT also take a second job by the small arrows either side of each jack: IN as JUMP sends the playhead to this ATN on a trigger, the cable then setting nothing, and OUT as TRG fires as the playhead lands on it (see <a href="seq.html#step-jacks">Steps that jump and fire</a>). A click on the arrows sets every ATN of the block, ⌘-click this one alone. An ATN no SEQ steps has no such arrows.</p>
+</section>
+
+<section id="span"><h2>Notes</h2>
+<p>To keep a melody of CV faders in the octaves you play in, stand an ATN to their left beside a <a href="qnt.html">QNT</a>, Atomic's quantizer. Over the QNT's keyboard its gain is the range, counted in semitones, and its offset a transpose, also in semitones, and the screen names the lowest and highest notes the faders reach.</p>
+[[pic atn-qnt | An ATN over a QNT and four CV faders, its screen reading 24 and -3, A4 and A2, the faders on D3, C4, G3 and G4 | ]]
+<p>The range grows round C4, an octave above it first and then one below, so 24 alone would run from C3 to C5, and the transpose of -3 lowers it to A2 to A4.</p>
+</section>
+
+<section id="plus"><h2>Transposing in key</h2>
+<p>To move a melody along its scale as it plays, keeping it in key, cable a second SEQ into the + of the ATN that sets its notes. The note at + counts steps of the scale from C: in C major, D moves every fader one step up, E two steps, and the C above a whole octave.</p>
+[[pic atn-plus | The melody of the picture above, and apart from it a second SEQ, in HALT on D4, cabled into the ATN's + | The melody above, moved a step up C major by the second SEQ holding D.]]
+</section>
+
+<section id="uni"><h2>Unipolar</h2>
+<p>The arrows either side of the title switch the ATN between BI, the range set round its middle as above, and UNI, set from its floor, and the title flashes which. In UNI the offset is the floor and the gain the top, so 0 V and +5 V give the range 0 V to +5 V with no sum to work out. A signal at IN is read as unipolar: 0 V to 10 V runs from the floor to the top, and anything below 0 V stays on the floor, so an envelope opens the range from the bottom up.</p>
+<p>Over a QNT's keyboard, UNI makes the offset the lowest note and the gain the highest, and the faders walk the scale between them. Over a piano roll or the harmonics, the ATN is already unipolar and has no UNI.</p>
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Gain | Shift-drag | by 0.1
+Offset | Shift-drag | on whole volts
+Gain, offset | ⌘-drag | fine
+Gain, offset | Shift+⌘-drag | finer
+Range, transpose (over a keyboard) | Shift-drag | by octaves
+]]
+</section>

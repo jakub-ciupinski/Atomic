@@ -1,0 +1,107 @@
+title: CLK, a clock: Atomic for VCV Rack
+kind: CLK
+name: Clock
+line: A clock, in BPM or in Hz.
+---
+<section id="variants"><h2>Two variants</h2>
+<p>A CLK runs in BPM, as a clock, or in Hz, as an oscillator, and in Hz the <a href="seq.html">SEQs</a> it drives can play a wave you draw (see <a href="#audio">Audio rate</a>). Click an arrow beside the title to switch.</p>
+[[faces
+clk-zoom-title-arrows | The CLK's title close up, an arrow either side | The arrows appear when the pointer rests on the title.
+]]
+[[detail clk-alone | The CLK in BPM | BPM | clk-hz | The CLK in Hz | HZ
+L 7.6 16.7 | Tempo | 1 to 4095 BPM
+L 6.0 24.1 | Rate | ticks per beat (see <a href="#rate">Rate</a>)
+L 1.6 29.8 | RUN | start and pause
+L 7.6 40.1 | BPM | +1 V doubles the tempo, -1 V halves it
+L 7.6 53.1 | CLK | follow an external clock
+L 7.6 66.2 | RATE | +1 V doubles the rate, -1 V halves it
+L 7.6 79.3 | RESET | restart the beat (see <a href="#reset">Reset</a>)
+L 7.6 92.3 | RUN | a gate: high runs, low stops
+L 7.6 105.4 | RUN out | high while it runs
+L 7.6 117.9 | CLK out | the ticks, high for the first half of each
+R 7.6 16.7 | Frequency | 0.01 Hz to 20 kHz
+R 9.0 24.1 | Rate | ticks per cycle
+R 13.6 29.8 | RUN | start and pause
+R 7.6 40.1 | V/OCT | +1 V raises it an octave
+R 7.6 53.1 | CLK | follow an oscillator's pitch (see <a href="#audio">Audio rate</a>)
+R 7.6 66.2 | RATE | +1 V doubles the rate, -1 V halves it
+R 7.6 79.3 | RESET | restart the cycle at once: a hard sync
+R 7.6 92.3 | PHASE | shift the cycle, +10 V a whole cycle ahead
+R 7.6 105.4 | PHASE out | a ramp from 0 V to 10 V, once a cycle
+R 7.6 117.9 | CLK out | a square wave at the frequency, times the rate
+]]
+</section>
+
+<section id="rate"><h2>Rate</h2>
+<p id="ticks">The rate is how many ticks the CLK gives each beat, from /255 to x255: x4 is four ticks a beat, /2 one tick every two beats. A SEQ at its own rate x1 takes a step a tick, so a new CLK, at 120 BPM and x4, steps the SEQs it drives in sixteenths. Set x1 for a step a beat, x2 for eighths. Drag the number to set it.</p>
+<p>A <b>whole</b> rate moves only between whole numbers, x2, x3, /4, and a change waits for the next beat, so all the CLK drives stays on the beat. A voltage at RATE lands on the nearest whole rate too.</p>
+<p>A <b>free</b> rate takes fractions, such as x2.5, and a change is heard at once. A free rate earns its place even with no fraction: RATE, now labelled FM, moves it smoothly, so a voltage can speed the whole rig up and slow it down.</p>
+[[faces
+clk-zoom-whole-rate | The rate screen at x4, the pie dark | <b>Whole.</b> x4.
+clk-zoom-free-rate | The rate screen at x2.5, the pie half lit | <b>Free.</b> x2.5, the pie beside the number half full.
+]]
+<p>Click the pie to switch between whole and free. On a free rate, drag it to set the fraction, which it fills to show: up is faster, as on the number. At x1 the pie goes both ways, up to x1.99 and down to /1.99; below x1 it fills counter-clockwise.</p>
+<p>A SEQ's rate works the same way (see the <a href="seq.html#rate">SEQ guide</a>).</p>
+</section>
+
+<section id="bonded"><h2>In a rig</h2>
+<p>Bonded in a rig, a CLK drives the SEQ to its right with no cable, and the SEQ steps the CVs to its left. The CLK can stand anywhere to the SEQ's left.</p>
+[[pair clk-bonded | A CLK, then four CVs and a SEQ | clk-right | Four CVs, then a CLK and a SEQ | Before the CVs or right before the SEQ, the CLK drives the same four steps.]]
+<p>One CLK drives every SEQ to its right, each at its own rate, up to the next CLK. A second CLK splits the rig into two clocks: it drives the SEQs past it with its own tempo, rate and RUN, and stopping the first leaves it running.</p>
+[[spans clk-two | Two CLKs in one rig, each followed by three CVs and a SEQ, the second at 90 BPM | Two clocks in one rig.
+0 4 | the first CLK, 120 BPM
+5 9 | the second CLK, 90 BPM
+]]
+<p>A CLK dropped among a SEQ's CVs <a href="bonding.html#split">splits them</a> the same way, and the SEQ steps only those to its right.</p>
+</section>
+
+<section id="reset"><h2>Reset</h2>
+<p>A trigger or a gate at RESET restarts the beat, and every SEQ the CLK drives goes back to step one.</p>
+<p>When step one then plays depends on the CLK:</p>
+<table class="keys"><thead><tr><th>The CLK</th><th>Step one plays</th></tr></thead><tbody>
+<tr><td>Running on its own tempo</td><td>At once: the CLK ticks on the reset.</td></tr>
+<tr><td>Following a cable in CLK</td><td>On the next trigger in CLK.</td></tr>
+<tr><td>Stopped</td><td>When RUN is pressed, with a tick. A reset does not start it.</td></tr>
+</tbody></table>
+<p id="run">RUN only pauses: pressed again, the CLK and its SEQs go on from where they stood.</p>
+<p>To start from step one every time, cable RUN out into the CLK's own RESET. Each start is then a reset, and step one plays the moment RUN is pressed.</p>
+<h3 id="rig-reset">One cable for the whole rig</h3>
+<p>A CLK with nothing in its RESET resets with the CLK to its left. So one cable into the first CLK sends every SEQ of the rig back to step one together, which is how <a href="crv.html#envelope">envelopes</a> and sequences start on the same trigger. To restart one SEQ alone, use the <a href="seq.html#reset">SEQ's own RESET</a>.</p>
+[[spans clk-reset-rig | A TRG standing apart, cabled into the first CLK's RESET; a CLK, three CVs and a SEQ, then a second CLK, two CRVs drawing an envelope and a SEQ | One trigger, and both SEQs start again.
+0 0 | trigger
+2 6 | back to step one
+7 10 | and here too, through the second CLK
+]]
+<h3 id="bracket">The bracket's RESET</h3>
+<p>Every rig with a SEQ or a CLK has a reset of its own, the word ATOMIC on the <a href="bonding.html#rig">bracket</a>. A click on it sends every CLK and SEQ of the rig back to the start at once.</p>
+[[faces
+clk-bracket-word | The middle of a bracket, RESET in red under the pointer | Under the pointer, ATOMIC turns to RESET in red.
+]]
+<p>The bracket also shows when a reset is due. Change a SEQ's rate while it plays, for example, and the SEQs no longer line up as they did from the last reset. RESET then flashes red once and goes on breathing in and out of ATOMIC, in the bracket's grey, until a reset puts the rig back in step.</p>
+</section>
+
+<section id="external"><h2>Following an external clock</h2>
+<p>Patch one trigger per beat into CLK, and the CLK follows that tempo, its ticks in time with the triggers. RUN still starts and stops it, and the tempo stays when the cable is pulled. When the triggers stop with the cable still in, the CLK finishes the beat in hand and waits for the next trigger.</p>
+<p>A DAW that sends a reset as it stops is fine: the CLK waits, step one plays on the first trigger after play, and the pause is not taken for a tempo. A reset sent with the first trigger of a bar counts as on that beat, so it never costs a step (see the 1 ms window under <a href="seq.html#reset">Reset</a> in the SEQ guide).</p>
+<p>For a source that sends 4 or 24 pulses a beat, set PPQ, pulses per quarter note, in the module's menu to match. CLK out then sends that many pulses a beat too, whatever the rate, while the rate still sets the SEQs' ticks.</p>
+</section>
+
+<section id="audio"><h2>Audio rate</h2>
+<p>To hear a CLK in Hz, turn on BLEP in the module's menu, so its two outputs don't <a href="bonding.html#words">alias</a>. Leave it off for clocks and logic, where an edge should land exactly on a sample.</p>
+<p>A CLK in Hz drives its SEQs a step a tick, so a SEQ becomes an oscillator of whatever shape its steps draw. Set the CLK's rate to the number of steps before the SEQ repeats, x4 for four CRVs, and the frequency on the CLK is the frequency of the wave.</p>
+[[pic clk-osc | A CLK in Hz at 110 Hz and x4, four CRVs drawing a sine, and a SEQ | A sine at 110 Hz from four CRVs.]]
+<p>RESET and PHASE move the SEQs along with the CLK: another oscillator into RESET hard-syncs the drawn wave, and one into PHASE phase-modulates it.</p>
+<p id="follow-pitch">Patch an oscillator into CLK, and the CLK in Hz takes its pitch, as in BPM it takes a clock's tempo: each rising edge through 1 V starts a cycle, timed finer than a sample, so a drawn wave plays in tune with the oscillator. The screen shows the pitch heard, V/OCT then moves the rate by whole octaves, and the pitch stays when the cable is pulled. A reset waits for the cable's next cycle, as it waits for the next trigger in BPM.</p>
+<p>A SEQ under a CLK in Hz has its own anti-aliasing on from the start (see the <a href="seq.html#slew">SEQ guide</a>). The <a href="crv.html#stepped">CRV guide</a> shows other shapes to draw.</p>
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Tempo | Shift-drag | by tens
+Frequency | Shift-drag | by octaves
+Frequency | ⌘-drag | by cents
+Rate | Shift-drag | by octaves
+Rate | ⌘-drag | by hundredths, which makes the rate free
+Rate | Shift+⌘-drag | by ten-thousandths
+]]
+</section>

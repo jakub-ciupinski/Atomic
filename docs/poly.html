@@ -1,0 +1,63 @@
+title: POLY, a polyphonic merge and split: Atomic for VCV Rack
+kind: POLY
+name: Polyphony
+line: Merges cables into one poly cable. Bonded, it takes the modules to its left with no cable, or splits a poly cable onto those to its right.
+---
+<section id="alone"><h2>Alone</h2>
+<p>Stack several cables on IN, and OUT carries them as one poly cable, in the order you stacked them, so mono cables are merged and poly cables joined end to end. The cable feeding the row under the pointer is drawn over the others, so you can tell which is which.</p>
+[[detail poly-detail | The POLY panel, alone, four cables stacked on IN, the second row left out and drawn faint on a line
+L 3.5 17.05 | Rows | a bar out from 0 V in the middle; click or drag across to leave out
+R 11.5 22.15 | Left out | click to put back
+R 7.6 105.4 | IN | a poly cable, or several stacked
+L 7.6 117.9 | OUT | the channels kept
+]]
+<p>To drop a voice from a poly cable, or hear a chord without one of its notes, leave its row out: it shows as a faint line, and the channels after it close up, so OUT carries no gap.</p>
+</section>
+
+<section id="rows"><h2>A jack on every row</h2>
+<p>Every row is a jack as well, out and in. Hold ⌘ with the pointer over the POLY and each row with a channel shows a jack: drag from it to take that channel out alone, mono, whether or not the row is left out of OUT, so one poly cable unpacks into as many mono cables as you need.</p>
+<p>Drop a cable onto a row with a channel, no key needed, and its first channel replaces that row's, in OUT, in the row's own jack and in whatever the POLY feeds; pull it and the row is its own again.</p>
+<p>A row with a cable shows its plug without ⌘, and a plain drag on the plug takes the cable away, as on any jack. The bar either side of the plug still switches the row.</p>
+</section>
+
+<section id="bonded"><h2>Bonded</h2>
+<p>In a <a href="bonding.html#rig">rig</a>, a POLY has two sides. Its left merges: the modules there become one poly cable, with no cable between them, unless a cable in IN takes their place. Its right hands out what the POLY carries, and what stands there decides how.</p>
+<table class="keys"><thead><tr><th>To its right</th><th>What it takes</th></tr></thead><tbody>
+<tr><td>A SEQ</td><td>The whole cable, a chord to <a href="#arp">arpeggiate</a>.</td></tr>
+<tr><td>CV faders and TRGs</td><td>A channel each, of a <a href="#fed">cable in IN</a> only.</td></tr>
+<tr><td>ATNs</td><td>A channel each, of the merge or a cable, as <a href="#strips">channel strips</a>.</td></tr>
+</tbody></table>
+[[pic poly-pack | Four CV faders at -6, +2.4, 0 and +8 V, and a POLY to their right showing the four as channels | Packing: four faders on the left, one cable of four channels out of the POLY.]]
+[[pic poly-unpack-cvs | A POLY with a cable in its IN from out of the picture, and four CV faders to its right showing -6, +2.4, 0 and +8 V | Unpacking: that cable into IN, a channel to each fader on the right.]]
+<p>The faders and TRGs wait for a cable so that a POLY can stand in the middle of a rig: it merges the voice on its left, and the next voice's faders, on its right, go on playing their own.</p>
+
+<h3 id="merge">Merging</h3>
+<p>A POLY takes the modules of one kind to its left, each as a channel, the leftmost on channel 1. The kind is the one nearest its left, SEQs, CV faders, CRVs or ATNs, and it passes over the others; the label at the top of its screen names the kind and can choose another, as on a MIX (see <a href="mix.html#label">Choosing what it takes</a>). A SEQ playing <a href="seq.html#chords">chords</a> gives it a channel for every note.</p>
+<p>For example, to play two SEQs on a polyphonic oscillator, bond a POLY to their right: each SEQ is one voice of the cable, and the faders they step are passed over.</p>
+[[pic poly-voices | A CLK, a QNT, four CV faders and a SEQ, three CV faders and a SEQ, and a POLY taking both SEQs, a row each | Two melodies on one cable, for a two-voice oscillator.]]
+
+<h3 id="arp">Arpeggiating</h3>
+<p>A SEQ bonded to a POLY's right <a href="seq.html#alone">arpeggiates</a> what the POLY carries, as it would a chord in its own POLY IN, so chords made in the rig are arpeggiated with no cable.</p>
+<p>For example, the factory rig below steps through four QNT chords with one SEQ and arpeggiates each with a second, the first set to a slower <a href="seq.html#rate">rate</a> than the second.</p>
+[[pic poly-arp | A CLK, four QNTs and a SEQ stepping them, a POLY, and a second SEQ arpeggiating the POLY | Four chords, each played as an arpeggio: the factory rig Polyphonic Arpeggiated Chords.]]
+
+<h3 id="fed">Splitting a cable</h3>
+<p>Patch a poly cable into a bonded POLY's IN, and the <a href="cv.html">CV faders</a> and <a href="trg.html">TRGs</a> to its right take its channels in order, a channel for each fader and one for each trigger. The split passes over any other module between them, as far as the next POLY. A fader shows its channel and gives it at its OUT.</p>
+<p>For example, a SEQ to the right of the faders steps through them, so a chord becomes the steps of a sequence. With a MIDI-CV module's poly pitch in IN, the notes you hold on a keyboard are the steps.</p>
+[[pic poly-split | A QNT standing apart with C, E and G lit, cabled into the IN of a POLY; three CV faders to the POLY's right and a SEQ stepping them | A QNT's chord played as a sequence.]]
+<p>On TRGs, a poly cable of gates sets the triggers, and a SEQ to their right plays them as its steps, so a rhythm made elsewhere plays in the rig and changes as its source does.</p>
+<p>In the picture below, a TRG of sixteen standing apart makes a 3-2 clave and the two TRGs in the rig play it. A MIDI clip's poly gates could take its place.</p>
+[[pic poly-trg | A TRG of sixteen with a 3-2 clave lit, cabled into a POLY's IN; to the POLY's right two TRGs of eight following it, and a SEQ | A clave made on one TRG, played by a SEQ on two.]]
+
+<h3 id="hand">Holding one voice</h3>
+<p>To hold one note of a chord while the others follow the cable, take its fader over by hand. A drag on a CV fader, or a click on a TRG, sets it in place of its channel until a double-click hands it back. A new cable in the POLY's IN hands every one back at once.</p>
+<p>A second POLY after the faders merges them into one cable again, so a poly cable can be taken apart, one voice held, and put back together.</p>
+[[spans poly-hold | A QNT standing apart with C, E and G lit, cabled into a POLY's IN; three CV faders, the second grey, set by hand; and a second POLY merging the three | C, E and G in, C, F and G out.
+4 4 | held
+]]
+
+<h3 id="strips">Channel strips</h3>
+<p>For a gain and an offset on each channel of a poly cable, stand <a href="atn.html">ATNs</a> to the right of a POLY with no CV faders or CRVs past them. Each takes the next channel, as an ATN there takes the signal to its left (see <a href="atn.html#take">Taking the signal to its left</a> in the ATN guide), and gives it at its OUT through its own gain and offset.</p>
+<p>A MIX to the right of the ATNs sums them, a mixer with a gain and an offset on every channel. A second POLY in its place merges them back into one cable, as in <a href="#hand">Holding one voice</a>.</p>
+[[pic poly-strips | Three CV faders merged by a POLY, three ATNs with their IN arrows lit, each at its own gain and offset, and a MIX summing the ATNs | A three-channel mixer with a gain and an offset on every channel.]]
+</section>

@@ -1,0 +1,59 @@
+title: CV, a fader: Atomic for VCV Rack
+kind: CV
+name: Constant voltage
+line: A fader that holds a voltage.
+---
+<section id="rig"><h2>In a rig</h2>
+<p>Bonded, a CV fader is what its neighbours make it. Side by side to the left of a <a href="seq.html">SEQ</a>, CV faders are its steps, and one stroke across them draws a sequence. An <a href="atn.html">ATN</a> to their left sets the range they move in, and a <a href="qnt.html">QNT</a> puts them on its notes, each fader naming the note it holds.</p>
+[[pic cv-melody | A CLK, a QNT in C major, an ATN at 24 and 12, eight CV faders holding C4, E4, G4, C5, B4, G4, A4 and D5, and a SEQ | A melody in C major, a step on each CV fader.]]
+</section>
+
+<section id="alone"><h2>Alone</h2>
+[[detail cv-alone | The CV panel
+R 7.6 55.0 | Fader | -10 V to +10 V, 0 V to start
+R 7.6 105.4 | IN | a voltage here sets the fader
+]]
+<p>The fader goes straight to where you press, unlike Rack's sliders, and follows the drag from there.</p>
+<p>A cable in IN takes the fader over, the screen showing the voltage arriving and OUT passing it on, held within -10 V to +10 V. Pull the cable and the fader keeps the last voltage it gave, a way to catch a value from a moving source.</p>
+</section>
+
+<section id="row"><h2>A row of faders</h2>
+<p>To draw a ramp or a shape into a sequence, stand CV faders <a href="bonding.html#block">side by side</a> to the left of a <a href="seq.html#faders">SEQ</a>, one step each, and drag across them: the stroke carries from fader to fader, each taking the pointer's height as it passes.</p>
+[[faces
+cv-row-before | Five new CV faders at 0 V and a SEQ | <b>Before.</b>
+cv-row-after | The same five faders drawn as a rising ramp | <b>After one stroke.</b>
+]]
+<p>A cable in one fader's IN makes that step a live one: the SEQ plays whatever arrives there while the other faders hold.</p>
+<p>Under a SEQ, the small arrows either side of IN and OUT give each jack a second job: IN as JUMP sends the playhead to this fader on a trigger, and OUT as TRG fires as the playhead lands here, so one fader's TRG into another's JUMP makes a loop (see <a href="seq.html#step-jacks">Steps that jump and fire</a>). A click on the arrows sets every fader of the row, ⌘-click this one alone.</p>
+</section>
+
+<section id="range"><h2>Range</h2>
+<p>To fit a sequence to an input that wants 0 V to +5 V, stand an ATN to the left of the faders and set <a href="atn.html#range">its range</a> to that: gain x0.25 and offset +2.5 V. The faders then move only within it, and the number on each is the voltage at its OUT.</p>
+[[pic cv-atn | An ATN to the left of four CV faders, its band from 0.0 to 5.0, the faders at +1.00, +3.10, +2.25 and +4.50 | An ATN keeping four CV faders between 0 V and +5 V.]]
+<p>A live step is held in that range too, 7 V at its IN giving 5 V here.</p>
+</section>
+
+<section id="notes"><h2>Notes</h2>
+<p>To write a melody, stand a QNT to the left of the faders. Each fader then lands on the QNT's lit keys and names its note, and so does a voltage arriving at its IN.</p>
+<p>With no ATN the faders span ten octaves, C-1 to C9, far more than a tune needs. An ATN to the left of the faders, on either side of the QNT, narrows them as in Range, its gain and offset counted in semitones (see <a href="atn.html#span">Notes</a> in the ATN guide). In the rig at the top of the page, gain 24 spans two octaves round C4, C3 to C5, and offset 12 lifts them an octave, to C4 to C6.</p>
+</section>
+
+<section id="move"><h2>Moving a melody</h2>
+<p>To play a melody higher or lower in its key without redrawing it, ⌘-drag any of its faders. Every fader of the row moves with it along the scale by the same number of steps, so the melody keeps its shape. Add Shift and they move by whole octaves.</p>
+[[faces
+cv-melody | The melody rig: eight CV faders on C4, E4, G4, C5, B4, G4, A4 and D5 | <b>Before.</b>
+cv-melody-up | The same rig, every fader a step of C major higher: D4, F4, A4, D5, C5, A4, B4 and E5 | <b>After ⌘-dragging one fader a step up.</b>
+]]
+</section>
+
+<section><h2>Shortcuts</h2>
+[[keys
+Fader, no QNT to the left | Shift-drag | whole volts
+Fader, no QNT to the left | ⌘-drag | fine
+Fader, no QNT to the left | Shift+⌘-drag | finer
+Fader on a QNT's notes | Shift-drag | the nearest C, so by octaves
+Fader on a QNT's notes | ⌘-drag | the row along the scale
+Fader on a QNT's notes | Shift+⌘-drag | the row by octaves
+IN or OUT arrows, under a SEQ | ⌘-click | this fader alone, where a click sets the row
+]]
+</section>

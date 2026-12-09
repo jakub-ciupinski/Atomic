@@ -1,0 +1,25 @@
+title: GAP, a break in the rig: Atomic for VCV Rack
+kind: GAP
+name: Gap
+line: A blank panel that splits a rig in two. Each side plays on its own, and the rig still saves as one.
+---
+<section id="sides"><h2>Two instruments, one rig</h2>
+<p>Bonded Atomic modules act on their neighbours without cables, and a GAP stops that at its edge (see <a href="bonding.html#direction">which way each module acts</a>). Use it for two separate instruments that save, recall and reset as one: a bass line beside a lead, each with its own <a href="mix.html">MIX</a>, or one voice modulating another. The two talk only by the cables you patch across the GAP, and a saved <a href="bonding.html#rig">rig</a> keeps those cables (see <a href="rig.html#cables">which cables a rig keeps</a>).</p>
+<p>Otherwise the two sides are still one rig. The bracket runs over both, and its <a href="bonding.html#reset">RESET</a> restarts both. A <a href="rig.html">RIG</a> at the left end saves both in one file, and each of its <a href="rig.html#scenes">scenes</a> holds both. Bypassing a module splits a rig too, but into two rigs that share nothing, each under its own bracket (see <a href="bonding.html#remove">Taking a module out</a>).</p>
+<p>For example, the factory rig <a href="rig.html#factory">FM Basic</a> is two oscillators, the left one modulating the right one through two <a href="atn.html">ATNs</a> cabled across the GAP. In the pictures, a MIX has been added at its right end. A MIX takes one kind of module from its left at any distance, here the ATNs, a bar for each (see <a href="mix.html#taking">what a MIX takes</a>), so its bars show which ATNs reach it.</p>
+[[pic gap-mix | FM Basic with a MIX at its right end: a CLK, a CRV, a SEQ and two ATNs, a GAP, then a CLK, a CRV, a SEQ, an ATN and the MIX, the two ATNs on the left cabled into the right SEQ's FM and PHASE | The modulator on the left, the carrier on the right.]]
+[[faces
+gap-mix-near-mix | The MIX close up: one yellow bar | With the GAP, the MIX takes the carrier alone, through its ATN.
+gap-mix-none-near-mix | The MIX close up with the GAP taken out: two yellow bars and a blue one | Without it, the modulator too, through its two ATNs; the carrier's bar is blue, its SEQ now the rig's second.
+]]
+</section>
+
+<section id="panel"><h2>The panel</h2>
+<p>A GAP is a blank 3 HP panel. Its title fades a few seconds after it is placed and comes back under the pointer. Skin, in its right-click menu, picks one of four looks, and every GAP wears the one you pick, in this patch and the next.</p>
+[[faces
+gap-skin-rails | A GAP with the Rails skin: two pairs of hairlines down its length | Rails, to start
+gap-skin-plain | A GAP with the Plain skin: nothing on it but its screws | Plain
+gap-skin-perforated | A GAP with the Perforated skin: a column of small holes | Perforated
+gap-skin-vents | A GAP with the Vents skin: a column of horizontal slots | Vents
+]]
+</section>
