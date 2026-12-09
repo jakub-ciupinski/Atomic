@@ -18,10 +18,16 @@ Atomic modules bond on contact. Push them edge to edge and they work as one modu
 
 Everything is in the manual at [atomic-modular.com](https://atomic-modular.com). Every module has its own full guide there, in pictures and short animations, and beside them are a step-by-step walk through your first rig and the forty-one factory rigs that come with Atomic.
 
-## Install the beta
+## Install
+
+Atomic is free in the [VCV Library](https://library.vcvrack.com/Atomic). Add it there while logged in to your VCV account, and Rack installs it the next time it starts (or at once, from Library > Update all in Rack's menu).
+
+### A build by hand
+
+A test build from [Releases](https://github.com/jakub-ciupinski/Atomic/releases), ahead of the Library, goes in by hand:
 
 1. In Rack, choose Help > Open user folder. Inside it is a folder Rack made for your computer, named `plugins-` and the platform: `plugins-mac-arm64` (a Mac with Apple silicon, M1 or later), `plugins-mac-x64` (an Intel Mac, or Rack running under Rosetta), `plugins-win-x64` or `plugins-lin-x64`. That folder, not the user folder itself, is where Atomic goes.
-2. Open [Releases](https://github.com/jakub-ciupinski/Atomic/releases) and download the `.vcvplugin` file from the newest release whose name ends as that folder's does. It is under Assets; the two Source code archives beside it are the code, not something Rack can load.
+2. Open Releases and download the `.vcvplugin` file from the newest release whose name ends as that folder's does. It is under Assets; the two Source code archives beside it are the code, not something Rack can load.
 3. Put the file, as it is, into that folder: don't unzip it or rename it. Rack 2.5 or later is needed. The folders are:
    - Mac with Apple silicon: `~/Library/Application Support/Rack2/plugins-mac-arm64/`
    - Intel Mac: `~/Library/Application Support/Rack2/plugins-mac-x64/`
