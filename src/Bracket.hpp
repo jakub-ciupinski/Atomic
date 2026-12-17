@@ -1113,22 +1113,23 @@ inline void appendSettings(ModuleWidget* mw, ui::Menu* menu); // below
 inline void followEco(Member* m, int& seen);              // below
 inline void patchEnded();                                 // below, with the Optimizer
 
+/** How many of our modules stand in this patch. Rack gives a plugin no name
+for a patch, so this patch is the stretch while any Atomic module stands: a
+panel counts itself on its first step and uncounts itself when it goes, and
+the last one going (a new patch, any patch opened, Rack's own autosave loaded
+at its start, or every Atomic module deleted) ends the patch (`patchEnded`):
+the bracket's warning quieted for it shows again and an Optimizer turned off
+comes back on. */
+inline int& patchMembers() {
+	static int n = 0;
+	return n;
+}
 /** Whether the bracket's warning that Smart Rearrangement is off is quieted
-for this patch, and how many of our modules stand in it. Rack gives a plugin
-no name for a patch, so this patch is the stretch while any Atomic module
-stands: a panel counts itself on its first step and uncounts itself when it
-goes, and the last one going (a new patch, any patch opened, Rack's own
-autosave loaded at its start, or every Atomic module deleted) ends the patch
-(`patchEnded`): the quiet ends, so the next Atomic module to come shows the
-warning again, and an Optimizer turned off comes back on. Saved in no
-patch and no preset, so a copy pasted or a rig loaded never carries it. */
-struct SqueezeQuiet {
-	bool on = false;
-	int members = 0;
-};
-inline SqueezeQuiet& squeezeQuiet() {
-	static SqueezeQuiet q;
-	return q;
+for this patch (`appendSqueezeWarning`). Held in memory alone and ended with
+the patch, so a copy pasted, a preset or a rig loaded never carries it. */
+inline bool& squeezeQuiet() {
+	static bool on = false;
+	return on;
 }
 inline ModuleWidget* spawnApart(ModuleWidget* mw, Model* model); // Swap.hpp
 
@@ -1160,21 +1161,27 @@ struct MemberWidget : ModuleWidget, HintSource {
 	(`unpowered`), so nothing but the title's keys, which still work, says a
 	stroke: one rule for every module, the dark tooltip naming the control
 	(`sayOwn`) and the line under it saying why (`NoAudioTips`). */
-	const Hinted* hinted() final {
+	static const Hinted* titleHinted() {
 		static Hinted title;
 		if (title.gestures.empty()) {
 			title.gestures = {&G_BRACKET_SWAP, &G_SWAP_DELETE};
 			title.hint = hintOf(title.gestures);
 		}
+		return &title;
+	}
+	const Hinted* hinted() final {
 		if (!APP || !APP->scene || !APP->scene->rack)
 			return nullptr;
 		const float y = APP->scene->rack->getMousePos().y - box.pos.y;
 		if (y < mm2px(BRACKET_H))
 			return nullptr;
 		if (y >= mm2px(BRACKET_H) && y < mm2px(SCREEN_Y))
-			return &title;
+			return titleHinted();
 		return unpowered() ? nullptr : partHinted();
 	}
+	/** In the list of hints, the title's keys, the margins' being said only
+	where the pointer stands. */
+	Listed listed() final { return {"Title", titleHinted()}; }
 	/** What a place on the panel with no widget of its own says, a margin
 	of a screen; none by default. */
 	virtual const Hinted* partHinted() { return nullptr; }
@@ -1191,9 +1198,9 @@ struct MemberWidget : ModuleWidget, HintSource {
 	makes the frame a new one: deleted in a step, before the draw of the frame
 	that had already sorted the runs, it would be drawn from the list it had
 	left (found by a test host that draws after every step). */
-	bool counted = false; // in `squeezeQuiet`'s count of our modules standing
+	bool counted = false; // in `patchMembers`, the count of our modules standing
 	~MemberWidget() override {
-		if (counted && --squeezeQuiet().members == 0)
+		if (counted && --patchMembers() == 0)
 			patchEnded();
 		resetGroundMarks();
 		forgetTips(module);
@@ -1451,7 +1458,7 @@ struct MemberWidget : ModuleWidget, HintSource {
 	void step() override {
 		if (module && !counted) {
 			counted = true;
-			squeezeQuiet().members++;
+			patchMembers()++;
 		}
 		if (Member* m = dynamic_cast<Member*>(module)) {
 			m->upgradeOlderSave(); // an older save's steps, once (Layouts.hpp)
@@ -1496,10 +1503,14 @@ rigs, stood apart to the right of the rig the menu was opened on
 (`spawnApart`, Swap.hpp), so a rig being built is never touched; a new RIG
 shows the factory (`RigWidget::placeShowing`). On a RIG itself there is
 nothing to spawn, and the item is a line saying where its factory rigs are.
-Under a separator, the module's own page of the manual (its model's
+Under a separator, every hint the module says (`appendHints`, while
+`HINTS_OFFERED`), the module's own page of the manual (its model's
 `manualUrl`, kept in the panels' mode), each film that teaches it, started at
 its own chapter (`filmsFor`, Manual.cpp, one table of films), then the way to
 the plugin's website (the manifest's `pluginUrl`). */
+inline void appendHints(ModuleWidget* mw, ui::Menu* menu);
+// Hints wait out of the menu until every module's list is reviewed; all of it stays compiled, so true brings it back whole.
+constexpr bool HINTS_OFFERED = false;
 inline void appendHelp(ModuleWidget* mw, ui::Menu* menu) {
 	menu->addChild(createSubmenuItem("Atomic Help", "", whileStanding(mw, [](ModuleWidget* w, ui::Menu* sub) {
 		if (w->model == modelRig)
@@ -1508,12 +1519,28 @@ inline void appendHelp(ModuleWidget* mw, ui::Menu* menu) {
 			sub->addChild(createMenuItem("Spawn RIG to learn from factory presets", "",
 			                             whileStanding(w, [](ModuleWidget* o) { spawnApart(o, modelRig); })));
 		sub->addChild(new ui::MenuSeparator);
+		if (HINTS_OFFERED)
+			sub->addChild(createSubmenuItem("Hints", "", whileStanding(w, appendHints)));
 		const std::string page = w->model->manualUrl;
 		sub->addChild(createMenuItem(w->model->slug + " in the manual", "", [page] { system::openBrowser(page); }));
 		for (const FilmLink& f : filmsFor(w->model->slug))
 			sub->addChild(createMenuItem("Tutorial: " + f.title, f.from, [f] { system::openBrowser(f.url); }));
 		sub->addChild(createMenuItem("Official website", "", [] { system::openBrowser(pluginInstance->pluginUrl); }));
 	})));
+}
+/** Atomic Help's Hints: every gesture the module's parts say on the hint
+line, read when the menu opens (`partHints`), each part's name over its
+words, a piece a line, the parts apart by a separator. The words say a
+gesture, never do one, so a click on a line leaves the menu open. */
+inline void appendHints(ModuleWidget* mw, ui::Menu* menu) {
+	for (const PartHint& p : partHints(mw)) {
+		if (!menu->children.empty())
+			menu->addChild(new ui::MenuSeparator);
+		menu->addChild(createMenuLabel(p.name));
+		std::istringstream lines(p.hint);
+		for (std::string line; std::getline(lines, line);)
+			menu->addChild(createMenuItem(line, "", [] {}, false, true));
+	}
 }
 /** The user's mouse sensitivity, one factor for every screen and pie, a
 slider standing first in Atomic Global Settings, its own words saying it is
@@ -1599,10 +1626,10 @@ inline void setEco(bool on) {
 	s.on = on;
 	s.epoch++;
 }
-/** This patch is over (`squeezeQuiet`): what was chosen for it alone ends,
+/** This patch is over (`patchMembers`): what was chosen for it alone ends,
 the warning's quiet and an Optimizer turned off. */
 inline void patchEnded() {
-	squeezeQuiet().on = false;
+	squeezeQuiet() = false;
 	setEco(true);
 }
 /** An option's state, its default turned over where its bit is set; and
@@ -1630,17 +1657,17 @@ inline void appendEco(ui::Menu* menu) {
 }
 /** Atomic Global Settings, the second submenu at the foot of every module's
 menu, the same on each: what holds for every Atomic module at once, saved
-in no module and no patch. The mouse's sensitivity first, then the Optimizer, with
-no line explaining what global means. Anything plugin-wide goes in here and
+in no module and no patch. The mouse's sensitivity first, then the Optimizer,
+then the Smart Rearrangement warning, with no line explaining what global means. Anything plugin-wide goes in here and
 never on one module's menu; the GAP's skin is the one exception, chosen
 where it is seen, on any GAP's own menu, and the RIG's folder, being where
 the RIG loads from, stands beside its loads. */
-inline void appendSqueezeQuiet(ui::Menu* menu); // below, with the warning
+inline void appendSqueezeWarning(ui::Menu* menu); // below, with the warning
 inline void appendSettings(ModuleWidget* mw, ui::Menu* menu) {
 	menu->addChild(createSubmenuItem("Atomic Global Settings", "", [](ui::Menu* sub) {
 		appendMouseSensitivity(sub);
 		appendEco(sub);
-		appendSqueezeQuiet(sub);
+		appendSqueezeWarning(sub);
 	}));
 }
 
@@ -1854,9 +1881,39 @@ inline void hintFrame() {
 	}
 }
 
+/** Whether the bracket warns at all while Smart Rearrangement is off,
+plugin-wide and kept in Atomic.json: `on` under `squeezeWarning`, and under
+`squeezeQuiets` how many patches the user has quieted it in
+(`appendSqueezeWarning`). A patch's quiet is easy to give by accident and
+ends with the patch; quieted in a third, it is off for good, in every patch
+and across restarts, the user having said so plainly. Saved in no patch and
+no preset, so a patch shared never quiets another user's warning. */
+const int SQUEEZE_QUIETS_FOR_GOOD = 3;
+struct SqueezeWarning {
+	bool on = true;
+	int quiets = 0;
+};
+inline SqueezeWarning& squeezeWarning() {
+	static SqueezeWarning w;
+	static bool read = false;
+	if (!read) {
+		read = true;
+		if (json_t* j = loadSetting("squeezeWarning")) {
+			if (json_is_boolean(j))
+				w.on = json_is_true(j);
+			json_decref(j);
+		}
+		if (json_t* j = loadSetting("squeezeQuiets")) {
+			if (json_is_integer(j))
+				w.quiets = (int)json_integer_value(j);
+			json_decref(j);
+		}
+	}
+	return w;
+}
 /** The warning of the rig `front` leads, in `front`'s pixels, or null. */
 inline const BracketWarning* warningOf(ModuleWidget* front) {
-	if (settings::squeezeModules || squeezeQuiet().on || !front || engineSilent() || !APP->window || !APP->window->vg) {
+	if (settings::squeezeModules || squeezeQuiet() || !squeezeWarning().on || !front || engineSilent() || !APP->window || !APP->window->vg) {
 		// Down: the next time it goes up, its ticker starts from its dwell.
 		warningSince().clear();
 		return nullptr;
@@ -2002,21 +2059,39 @@ inline void addBracketHint(ModuleWidget* w) {
 	r->box.size = w->box.size;
 	w->addChild(r);
 }
-/** The switch that quiets the warning (`squeezeQuiet`), in Atomic Global
-Settings while the warning applies, Smart Rearrangement being off, and
-gone once it is on. It holds for this patch alone, so a user who keeps the
-setting off says so again in every new patch, and one who turned it off by
-accident is told again. */
-// Hidden until a user asks for it: the warning is the one nag, and a way to quiet it waits for a need.
-constexpr bool SQUEEZE_QUIET_OFFERED = false;
-inline void appendSqueezeQuiet(ui::Menu* menu) {
-	if (!SQUEEZE_QUIET_OFFERED || settings::squeezeModules)
-		return;
-	menu->addChild(tipBoolMenuItem(
-	    "Suppress the Smart Rearrangement warning in this patch",
-	    "Hides the red warning on the bracket until a new patch is started or opened. Smart Rearrangement "
-	    "(View menu) is recommended on with Atomic.",
-	    [] { return squeezeQuiet().on; }, [](bool on) { squeezeQuiet().on = on; }));
+/** `squeezeWarning` and this patch's quiet set as one: the count kept, and
+the warning off for good once it reaches `SQUEEZE_QUIETS_FOR_GOOD`. */
+inline void setSqueezeWarning(int quiets, bool quiet) {
+	SqueezeWarning& w = squeezeWarning();
+	w.quiets = quiets;
+	w.on = quiets < SQUEEZE_QUIETS_FOR_GOOD;
+	squeezeQuiet() = quiet;
+	saveSetting("squeezeWarning", json_boolean(w.on));
+	saveSetting("squeezeQuiets", json_integer(quiets));
+}
+/** The warning's switches, in Atomic Global Settings, one at a time. While
+the warning can show, the quiet for this patch, offered only while Smart
+Rearrangement is off; each patch it is left quieted in counts, a tick taken
+back in the same patch counting for nothing, so a beginner's stray click
+never turns it off for good. Once off for good, the plugin-wide switch,
+unticked, offered whatever the setting, so it can be found to bring the
+warning back, the count starting again from nought. */
+inline void appendSqueezeWarning(ui::Menu* menu) {
+	if (!squeezeWarning().on)
+		menu->addChild(tipBoolMenuItem(
+		    "Smart Rearrangement warning",
+		    "Off in every patch, since it was suppressed in three. Tick it to show the red warning on the bracket again.",
+		    [] { return squeezeWarning().on; },
+		    [](bool on) { setSqueezeWarning(on ? 0 : SQUEEZE_QUIETS_FOR_GOOD, false); },
+		    "Smart Rearrangement (View menu) is recommended on with Atomic."));
+	else if (!settings::squeezeModules)
+		menu->addChild(tipBoolMenuItem(
+		    "Suppress the Smart Rearrangement warning in this patch",
+		    "Hides the red warning on the bracket until a new patch. Suppressed in a third patch, it stays off in "
+		    "every patch.",
+		    [] { return squeezeQuiet(); },
+		    [](bool on) { setSqueezeWarning(squeezeWarning().quiets + (on ? 1 : -1), on); },
+		    "Untick it to bring the warning back. Smart Rearrangement (View menu) is recommended on with Atomic."));
 }
 
 } // namespace rig

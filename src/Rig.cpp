@@ -783,6 +783,7 @@ struct SceneDrag : TipHovered<VerticalDragParam>, HintSource {
 	/** Its stroke on the bracket, while there is another scene to go to and
 	the jack does not choose; nothing otherwise. */
 	const Hinted* hinted() override;
+	Listed listed() override { return {"Scene", hinted()}; }
 	bool dragging = false;
 	int from = 0, at = 0;
 	// The molecule as the stroke began, held by id: an undo in the middle of

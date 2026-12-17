@@ -209,6 +209,12 @@ struct Hand {
 	}
 };
 
+/** A part's name and the gestures it says, as a module's list of its hints
+reads them (`partHints`). */
+struct Listed {
+	std::string name;
+	const Hinted* hinted = nullptr;
+};
 /** A widget that says gestures without being a param, or says other ones
 than its param's: a Trg's black between its rings. The hint line asks the
 widget under the pointer (`hintedOf`) before it climbs to a param. */
@@ -218,6 +224,13 @@ struct HintSource {
 	it, as the swap menu stands over a module from the rack; none for one
 	inside its module's panel, which the line finds by climbing. */
 	virtual ModuleWidget* hintsFor() { return nullptr; }
+	/** What the source says in its module's list of hints (`partHints`):
+	its part's name and its gestures as they stand, wherever the pointer
+	is. Asked whether the source is shown or not, since some are shown only
+	under the hand, so a source answers for itself. None by default, for a
+	source whose gestures depend on where the pointer stands or repeat a
+	param's, which the param says. */
+	virtual Listed listed() { return {}; }
 	virtual ~HintSource() {}
 };
 /** The gestures the widget `w` says, climbing from it: the first
@@ -235,6 +248,70 @@ inline const Hinted* hintedOf(Widget* w, Widget*& at) {
 		}
 	}
 	return nullptr;
+}
+
+/** One entry of a module's list of hints: the part's name, or the names of
+the parts saying the same words, and the words, a piece a line. */
+struct PartHint {
+	std::string name;
+	std::string hint;
+};
+/** Every hint the module widget `mw` says, the words the hint line shows,
+for its menu (`appendHints`, Bracket.hpp): in panel order, top to bottom and
+left to right, each part's name with its words, and parts saying the same
+words gathered under one name ("Trigger 1 to Trigger 16"), their names in the
+order the panel made them. A part hidden is passed over with what stands on
+it, as the hand meets none of it; a `HintSource` answers for itself. */
+inline std::vector<PartHint> partHints(Widget* mw) {
+	struct Found {
+		Vec at;
+		Listed said;
+	};
+	std::vector<Found> found;
+	std::function<void(Widget*)> walk = [&](Widget* w) {
+		Listed l;
+		if (HintSource* s = dynamic_cast<HintSource*>(w))
+			l = s->listed();
+		else if (ParamWidget* pw = w->isVisible() ? dynamic_cast<ParamWidget*>(w) : nullptr)
+			if (engine::ParamQuantity* pq = pw->getParamQuantity())
+				l = {pq->getLabel(), dynamic_cast<const Hinted*>(pq)};
+		if (l.hinted && !l.hinted->hint.empty())
+			found.push_back({w->getRelativeOffset(Vec(), mw), l});
+		if (w->isVisible())
+			for (Widget* c : w->children)
+				walk(c);
+	};
+	walk(mw);
+	// The order the panel made them in, kept for the names of one group.
+	std::vector<std::string> words;
+	std::vector<std::vector<std::string>> names;
+	std::vector<Vec> at;
+	for (const Found& f : found) {
+		const size_t i = std::find(words.begin(), words.end(), f.said.hinted->hint) - words.begin();
+		if (i == words.size()) {
+			words.push_back(f.said.hinted->hint);
+			names.emplace_back();
+			at.push_back(f.at);
+		}
+		std::vector<std::string>& n = names[i];
+		if (std::find(n.begin(), n.end(), f.said.name) == n.end())
+			n.push_back(f.said.name);
+		if (f.at.y < at[i].y || (f.at.y == at[i].y && f.at.x < at[i].x))
+			at[i] = f.at;
+	}
+	std::vector<size_t> order(words.size());
+	for (size_t i = 0; i < order.size(); i++)
+		order[i] = i;
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+		return at[a].y < at[b].y || (at[a].y == at[b].y && at[a].x < at[b].x);
+	});
+	std::vector<PartHint> out;
+	for (size_t i : order) {
+		const std::vector<std::string>& n = names[i];
+		const std::string name = n.size() == 1 ? n[0] : n[0] + (n.size() == 2 ? " and " : " to ") + n.back();
+		out.push_back({name, words[i]});
+	}
+	return out;
 }
 
 /** Mouse pixels per step of a screen dragged, the same on every screen, at
@@ -1276,12 +1353,17 @@ hand's, in the panel's ink, which stands clear of an output block's dark
 (`BLOCK_INSET`). Round a jack it says on the bracket's hint line what
 command does with it (`G_VARIANT_ONE`, `G_VARIANT_SEQS`), being no param to carry it; beside
 a title it says nothing of its own, so the line says what stands under it. */
+struct VariantArrows;
 struct VariantArrow : GlyphButton, HintSource {
 	Hinted words;
+	VariantArrows* pair = nullptr; // the two it is one of, which say when they are on offer
 	const Hinted* hinted() override {
 		Widget* at = nullptr;
 		return !words.gestures.empty() ? &words : parent ? hintedOf(parent, at) : nullptr;
 	}
+	/** Round a jack, its own words while the variants are on offer, though
+	the arrows show only under the hand; beside a title, none of its own. */
+	Listed listed() override;
 	/** A variant is switched on the release, and only where the pointer let
 	go within a click's wobble (`CLICK_SLOP`) of where it pressed: an arrow
 	stands at the panel's edge, where a hand takes a module to move it, and
@@ -1351,6 +1433,7 @@ struct VariantArrows {
 			VariantArrow* a = place(w, side, jack.y - JACK_R, 2.f * JACK_R);
 			a->words.gestures = {whole};
 			a->words.hint = hintOf(a->words.gestures);
+			a->pair = this;
 			wire(a, side, n, at, go, lesson, whole);
 		}
 	}
@@ -1382,6 +1465,11 @@ struct VariantArrows {
 		arrow[side] = a;
 	}
 };
+inline Listed VariantArrow::listed() {
+	if (words.gestures.empty() || (pair && pair->offered && !pair->offered()))
+		return {};
+	return {"Variant arrows", &words};
+}
 
 /** A jack with no face of its own, standing under a part that is its face
 and takes the hand for it: a TRG's ring, over its two jacks, hands them what

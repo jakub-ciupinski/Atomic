@@ -29,7 +29,7 @@ R 13.2 35.91 | Muted |
 </section>
 
 <section id="taking"><h2>What a MIX takes</h2>
-<p>A MIX takes SEQs, CVs, CRVs, and ATNs with a signal in, a cable in IN or <a href="atn.html#arrows">the arrow into IN</a> lit. Of these, it takes the kind nearest its left, and every module of that kind to its left, passing over the others, up to the 64 nearest and as far as the rig <a href="bonding.html#reach">reaches</a>. A <a href="poly.html">POLY</a> takes by the same rule.</p>
+<p>A MIX takes SEQs, CVs, CRVs, and ATNs with a signal in, a cable in IN or <a href="atn.html#arrows">the arrow into IN</a> lit. Of these, it takes the kind nearest its left, and every module of that kind to its left, passing over the others, up to the 64 nearest and as far as the rig <a href="bonding.html#reach">reaches</a>. A <a href="poly.html">POLY</a> takes by the same rule. A SEQ playing chords, or with <a href="seq.html#poly-heads">a playhead for each channel</a> of a poly cable, gives a fader to every voice, even past the sixteen its OUT carries.</p>
 [[spans mix-kinds | CV, CV, SEQ, CV, CV, SEQ and a MIX on two faders, one in each SEQ's colour |
 2 2 | mixed
 5 5 | mixed
@@ -68,6 +68,8 @@ R 13.2 35.91 | Muted |
 [[keys
 Faders | ⌘-click | solo, again to unsolo; only soloed channels stay drawn, and a soloed channel plays even while muted
 Faders | ⌘-drag | solo only the channel under the pointer, so a drag across the faders plays each one alone in turn; the last one stays soloed
+Faders | Shift-click, Shift-drag | mute, or unmute, the level kept
+Master | Shift-click | mute the mix, or unmute it
 Master | ⌘-click | clear every mute and solo, the master's mute too
 Faders, master | Shift+⌘-drag | move every channel fader by the same amount, the master staying put; one that reaches the top or zero stops there, so dragging far enough either way brings them all level
 Faders, master | Shift+⌘-double-click | put every channel back to full and unmuted, keeping the master's level and any solo

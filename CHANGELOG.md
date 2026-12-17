@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.11
+
+A quiet release: the Smart Rearrangement warning can be turned off, and the manual is cleaned up. Patches saved with 2.0.7, 2.0.8, 2.0.9 or 2.0.10 load and play as they did.
+
+### New
+
+**The Smart Rearrangement warning can be turned off (GitHub issue 13).** While Smart Rearrangement is off, Atomic Global Settings, at the foot of every Atomic module's menu, holds Suppress the Smart Rearrangement warning in this patch, after the Optimizer: it quiets the bracket's red warning until a new patch is started or opened. Suppress it in a third patch and it stays off in every patch, after Rack restarts too; a Smart Rearrangement warning tick then stands in Atomic Global Settings to bring it back. It is saved with the plugin's settings, never in a patch. Smart Rearrangement (View menu) is still recommended on with Atomic.
+
+### Fixed
+
+**The manual, gone over against the modules.** A SEQ's reset jack reads RESET in BPM, as the panel says; 2.0.10's notes below call it RERUN, which was wrong, and the manual now says RESET. The CLK's and SEQ's pages explain the rate's count past 99, which goes on in hex with its small square lit, so x100 reads 64 and x138 reads 8A. And the manual now covers what it had missed: REC under several playheads, an ATN in UNI over a keyboard, a TRG's cabled triggers and the gate pie on them, a block of QNTs' octaves by Shift-drag, and the MIX's mutes among its shortcuts.
+
+### Thanks
+
+To guidog (GitHub) for issue 13 and nugglix (forum) for asking that the warning can be turned off, and to Kwurqx (GitHub) for issue 11, the count past 99 the manual now explains. To David Beesley (@davidbeesley), for his advice and support.
+
 ## 2.0.10
 
 Gates on every trigger, the Optimizer, a poly cable that plays a playhead a channel, and screens that dial the same on every computer. Patches saved with 2.0.7, 2.0.8 or 2.0.9 load and play as they did, with the exceptions under Changed.

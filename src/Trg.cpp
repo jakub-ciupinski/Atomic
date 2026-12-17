@@ -1682,6 +1682,9 @@ struct TrgScreen : Hovered<Screen>, HintSource, HoverTip {
 		}
 		return &own;
 	}
+	/** In the list of hints, the black's own words where several rings
+	stand; one ring's are its ring's, which it says itself. */
+	Listed listed() override { return onlyRing() ? Listed{} : Listed{"Screen", hinted()}; }
 	/** The one ring, where the Trg has exactly one; with a module only. */
 	TrgRing* onlyRing() {
 		if (!rings || rings->empty())

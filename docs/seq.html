@@ -14,7 +14,7 @@ L 3.2 29.8 | Mode | PLAY, PREVIEW, HALT or ONCE (see <a href="#modes">Modes</a>)
 R 7.6 40.1 | POLY IN | the chord to arpeggiate
 L 7.6 53.1 | CLK | the clock it steps on
 R 7.6 66.2 | RATE | +1 V doubles the rate, -1 V halves it
-L 7.6 79.3 | RERUN | back to step one on the next tick; under a CLK in Hz, SYNC, at once (see <a href="#reset">Reset</a>)
+L 7.6 79.3 | RESET | back to step one on the next tick; under a CLK in Hz, SYNC, at once (see <a href="#reset">Reset</a>)
 R 7.6 92.3 | PHASE | adds to the playhead (see <a href="#phase">Phase</a>)
 L 7.6 105.4 | EOC | a trigger as each cycle begins, or STEP or TIE (see <a href="#pulse">The pulse jack</a>)
 R 13.2 112.4 | Slew | glide on OUT (see <a href="#slew">Slew and anti-aliasing</a>)
@@ -55,12 +55,12 @@ L 7.6 117.9 | OUT | the pitch of the channel playing
 [[pic seq-two-heads | Six CVs stepped by two SEQs side by side, the first at x1 on step five, the second at x2 on step three | The yellow SEQ at x1 on step five, the blue one at x2 on step three.]]
 
 <h3 id="poly-heads">Playheads from a poly cable</h3>
-<p>A poly cable into CLK, RATE, RERUN or PHASE gives one SEQ a playhead for each channel, exactly as if that many SEQs stood side by side, each with one channel: three clocks, three playheads, each at its own place in the sequence. The widest cable sets the number, up to sixteen; a mono cable drives every playhead, and a narrower poly cable gives the playheads past its channels 0 V. All of them wear the SEQ's colour and share its knobs, and the step number shows the first. A playhead that arrives with a new channel, or comes back when the cable widens again, starts as the one on the channel below it, at the same step and the same place in it, so channels of equal volts play one sequence in step until their own volts move them apart.</p>
-<p>OUT carries every playhead's voltage, one channel each in order, a chord's notes together, cut at sixteen; the pulse jack has a channel for each playhead. So a CRV under a SEQ with a four-channel PHASE is a four-voice LFO or envelope, and a POLY or MIX after it takes every channel. Playheads count on as several SEQs' do, so JUMP's channel n and TRG's channel n are playhead n. A step shows up to seven playheads, a SEQ's own before those of a poly cable; more still play.</p>
+<p>A poly cable into CLK, RATE, RESET or PHASE gives one SEQ a playhead for each channel, exactly as if that many SEQs stood side by side, each with one channel: three clocks, three playheads, each at its own place in the sequence. The widest cable sets the number, up to sixteen; a mono cable drives every playhead, and a narrower poly cable gives the playheads past its channels 0 V. All of them wear the SEQ's colour and share its knobs, and the step number shows the first. A playhead that arrives with a new channel, or comes back when the cable widens again, starts as the one on the channel below it, at the same step and the same place in it, so channels of equal volts play one sequence in step until their own volts move them apart.</p>
+<p>OUT carries every playhead's voltage, one channel each in order, a chord's notes together, cut at sixteen, though a MIX after it takes every voice, up to its sixty-four; the pulse jack has a channel for each playhead. So a CRV under a SEQ with a four-channel PHASE is a four-voice LFO or envelope, and a POLY or MIX after it takes every channel. Playheads count on as several SEQs' do, so JUMP's channel n and TRG's channel n are playhead n. A step shows up to seven playheads, a SEQ's own before those of a poly cable; more still play.</p>
 
 <h3 id="record">Playheads that record</h3>
 <p>Like the head of a tape recorder, a playhead can record. Bonded, the top jack that was POLY IN becomes REC.</p>
-<p>While a cable is in REC, each step the playhead lands on takes the voltage at REC, on every cycle, until the cable is pulled; the title reads REQ while it records.</p>
+<p>While a cable is in REC, each step the playhead lands on takes the voltage at REC, on every cycle, until the cable is pulled; the title reads REQ while it records. A CV fader or a TRG held by a cable in its own IN, or by a POLY's feed, keeps what the cable says and takes nothing. With <a href="#poly-heads">several playheads</a>, playhead n records channel n of a poly cable, and a mono cable every playhead.</p>
 [[pic seq-bonded | A SEQ bonded to eight CV faders, a cable from a lone CV in its REC, its title reading REQ with a red R | A cable in REC: steps two and three have taken its -6 V.]]
 <p>For example, to record from a keyboard, patch its V/OCT into REC and its gate into the SEQ's CLK: each key moves the playhead on a step and writes its note there.</p>
 
@@ -113,7 +113,7 @@ R 15.1 29.9 | Mode | see <a href="#modes">Modes</a>
 </section>
 
 <section id="rate"><h2>Rate</h2>
-<p>The rate is how many steps the SEQ takes each clock tick, from /255 to x255; x4 takes four steps a tick, spread evenly across it, and /4 one every fourth tick. A new CLK, at 120 BPM and x4, ticks in sixteenths, so a SEQ under it plays sixteenths at x1 and thirty-seconds at x2. Drag the number to set it. With a cable in RATE, a bar under the number, in the cable's colour, shows how far the voltage moves the rate.</p>
+<p>The rate is how many steps the SEQ takes each clock tick, from /255 to x255; x4 takes four steps a tick, spread evenly across it, and /4 one every fourth tick. A new CLK, at 120 BPM and x4, ticks in sixteenths, so a SEQ under it plays sixteenths at x1 and thirty-seconds at x2. Drag the number to set it. Past 99 the rate is counted in <a href="bonding.html#hex">hexadecimal</a> and a small square lights at the readout's top right, so x100 reads 64 and x138 reads 8A, up to FF for x255, and the divisions alike. With a cable in RATE, a bar under the number, in the cable's colour, shows how far the voltage moves the rate.</p>
 <p>A <b>whole</b> rate moves only between whole numbers, x2, x3, /4, and a change waits for the next tick, so the sequence stays on the beat. A voltage at RATE lands on the nearest whole rate too.</p>
 <p>A <b>free</b> rate takes fractions, such as x2.5, and a change is heard at once. A free rate earns its place even with no fraction: RATE, now labelled FM, moves it smoothly, so a voltage can speed the sequence up and slow it down.</p>
 [[faces
@@ -135,7 +135,7 @@ seq-reverse-screen | The step number with the reverse mark | <b>Reverse.</b>
 </section>
 
 <section id="reset"><h2>Reset</h2>
-<p>The reset jack is named for what it does. Under a CLK in BPM it reads RERUN: a trigger sends the SEQ back to step one on the next tick, and its tooltip says whether a trigger restarts at once or waits for the next tick. Under a CLK in Hz it reads SYNC: step one plays on the trigger itself, a hard sync, even when a ONCE pass has ended, so an envelope under a CLK in Hz fires again at will. A stopped CLK in Hz waits for its next pulse.</p>
+<p>The reset jack is named for what it does. Under a CLK in BPM it reads RESET: a trigger sends the SEQ back to step one on the next tick, and its tooltip says whether a trigger restarts at once or waits for the next tick. Under a CLK in Hz it reads SYNC: step one plays on the trigger itself, a hard sync, even when a ONCE pass has ended, so an envelope under a CLK in Hz fires again at will. A stopped CLK in Hz waits for its next pulse.</p>
 [[near seq-near-armed-step | The step number on 01, a reset mark at its top left | 40 58
 L 1.2 15.7 | Reset | waiting for the next tick
 R 13.0 16.5 | Step | one, the step it will play
@@ -144,7 +144,7 @@ R 13.0 16.5 | Step | one, the step it will play
 <h3 id="envelopes">Envelopes</h3>
 <p>Set the mode to ONCE over a block of <a href="crv.html#envelope">CRVs</a> drawn as an envelope: the SEQ plays it once and holds the last step, and every reset fires it again.</p>
 [[pic seq-adsr | A CLK, four CRVs drawn as attack, decay, sustain and release, and a SEQ in ONCE | Four CRVs as an ADSR, played once.]]
-<p>A reset into the CLK's R.ALL fires it on the trigger itself, where the SEQ's own RERUN waits for the next tick; under a CLK in Hz, the SEQ's SYNC fires it at once too. To fire it by hand, click the word ATOMIC on the <a href="clk.html#bracket">bracket</a>, the strip along the top of the rig.</p>
+<p>A reset into the CLK's R.ALL fires it on the trigger itself, where the SEQ's own RESET waits for the next tick; under a CLK in Hz, the SEQ's SYNC fires it at once too. To fire it by hand, click the word ATOMIC on the <a href="clk.html#bracket">bracket</a>, the strip along the top of the rig.</p>
 </section>
 
 <section id="pulse"><h2>The pulse jack</h2>
@@ -156,7 +156,7 @@ R 13.0 16.5 | Step | one, the step it will play
 </tbody></table>
 <p>⌘-click an arrow to set every SEQ beside it alike.</p>
 <h3 id="gate">Gate length</h3>
-<p>Every jack that sends triggers has a small pie on the top right corner of its block, as the ATN's clamp stands (on the ATN itself the top left, the right being the clamp's): the SEQ's pulse jack, a step's OUT set to TRG, and a <a href="trg.html">TRG</a>'s pulses. Drag it up to lengthen each pulse into a gate. Empty, as it starts, the pulse is the 1 ms trigger it always was; turned, it stands that share of the step; full, the whole step less a sample, a legato gate that still falls before the next step, so an envelope fed it fires again on every step. The step is the SEQ's own, whatever its rate, or under PHASE or an outside clock the steps as they come. Where no step is known there is no pie: a SEQ alone or picked by hand, a TRG alone, and any step no clocked SEQ walks send the 1 ms trigger, and a length set before waits for a clock. A step's pie is set on every step of its block alike, as its arrows are: a drag reaches the whole block, and a double-click toggles it between the trigger and a half-step gate; with ⌘ held, either reaches this step alone. Shift-drag steps it by tenths, and Shift+⌘-drag this step alone by tenths. The SEQ's own pie is its own, ⌘-drag setting every SEQ beside it alike. Over a block of TRGs, the SEQ's own gates follow the leftmost TRG's pie, as its corner decides pulses or gates. While OUT reads TRIG, that same pie stands on the SEQ too, on the right edge of OUT's block beside its label: a second handle on the leftmost TRG's pie, not a setting of its own, so a drag on either moves both, with the TRG's own keys.</p>
+<p>Every jack that sends triggers has a small pie on the top right corner of its block, as the ATN's clamp stands (on the ATN itself the top left, the right being the clamp's): the SEQ's pulse jack, a step's OUT set to TRG, and a <a href="trg.html">TRG</a>'s pulses, the cables out of its triggers included. Drag it up to lengthen each pulse into a gate. Empty, as it starts, the pulse is the 1 ms trigger it always was; turned, it stands that share of the step; full, the whole step less a sample, a legato gate that still falls before the next step, so an envelope fed it fires again on every step. The step is the SEQ's own, whatever its rate, or under PHASE or an outside clock the steps as they come. Where no step is known there is no pie: a SEQ alone or picked by hand, a TRG alone, and any step no clocked SEQ walks send the 1 ms trigger, and a length set before waits for a clock. A step's pie is set on every step of its block alike, as its arrows are: a drag reaches the whole block, and a double-click toggles it between the trigger and a half-step gate; with ⌘ held, either reaches this step alone. Shift-drag steps it by tenths, and Shift+⌘-drag this step alone by tenths. The SEQ's own pie is its own, ⌘-drag setting every SEQ beside it alike. Over a block of TRGs, the SEQ's own gates follow the leftmost TRG's pie, as its corner decides pulses or gates. While OUT reads TRIG, that same pie stands on the SEQ too, on the right edge of OUT's block beside its label: a second handle on the leftmost TRG's pie, not a setting of its own, so a drag on either moves both, with the TRG's own keys.</p>
 </section>
 
 <section id="phase"><h2>Phase</h2>

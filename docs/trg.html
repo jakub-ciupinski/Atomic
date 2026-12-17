@@ -11,7 +11,7 @@ L 7.6 105.4 | IN | gates on a poly cable, a channel per trigger
 R 7.6 30.1 | Triggers | click to fire or light; drag across for several
 R 7.6 117.9 | OUT | a channel per trigger
 ]]
-<p>A new TRG is in <b>pulse mode</b>, where a click on a trigger fires 10 V for 1 ms on its channel. Under a SEQ that a CLK drives, the pie on the corner of OUT's block lengthens it, a pulse a cable fires standing that share of the time between its rises, up to all of it, a gate (see <a href="seq.html#gate">Gate length</a>); alone there is no step to take a share of, and no pie. With pulse mode off each trigger is a toggle, its channel at 10 V while it is lit. Turning pulse mode back on clears the lit triggers.</p>
+<p>A new TRG is in <b>pulse mode</b>, where a click on a trigger fires 10 V for 1 ms on its channel. Under a SEQ that a CLK, or a cable in its CLK or PHASE, drives, the pie on the corner of OUT's block lengthens it, a pulse a cable fires standing that share of the time between its rises, up to all of it, a gate (see <a href="seq.html#gate">Gate length</a>); alone there is no step to take a share of, and no pie. With pulse mode off each trigger is a toggle, its channel at 10 V while it is lit. Turning pulse mode back on clears the lit triggers.</p>
 <p>IN plays gates from elsewhere on the triggers, in place of the pattern you set. In pulse mode each gate fires its trigger as it rises; with pulse mode off the gates pass through as they are.</p>
 </section>
 
@@ -40,7 +40,7 @@ L 0.5 29.9 | P | poly steps on or off
 </section>
 
 <section id="cables"><h2>Cables on the triggers</h2>
-<p>Every trigger is a jack as well, in and out. ⌘-drag from a trigger to patch a cable out of it, or drop a cable onto a trigger to patch into it.</p>
+<p>Every trigger is a jack as well, in and out. ⌘-drag from a trigger to patch a cable out of it, or drop a cable onto a trigger to patch into it. On a trigger with a cable, ⌘-drag picks that cable up, and a right-click opens the menu of its cables, as on a jack; a plain click still plays the trigger.</p>
 <h3>Into a trigger</h3>
 <p>A pulse into a trigger acts as a click on it: it toggles it, or in pulse mode fires it.</p>
 <p>For example, with the SEQ's EOC patched into a trigger, that step plays on every other cycle, a fill.</p>
@@ -69,7 +69,8 @@ L 0.5 29.9 | P | poly steps on or off
 [[keys
 Triggers | Shift-drag | more or fewer triggers
 Triggers, poly steps on | Shift-drag | size all the SEQ's TRGs
-A trigger | ⌘-drag | patch a cable out of it
+A trigger | ⌘-drag | patch a cable out of it, or move the cable it has
+A trigger with a cable | right-click | its cables
 Triggers | Shift+⌘-click | invert all the triggers
 IN or OUT arrows, a SEQ stepping it | ⌘-click | this TRG alone, where a click sets the block
 ]]
